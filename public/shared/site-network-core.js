@@ -1,5 +1,5 @@
 const PUBLIC_APIS=new Set(['/api/github','/api/guestbook','/api/music/cover','/api/music/uploaders']);
-const CONTROL_PATHS=new Set(['/site-network-sw.js','/shared/site-network.js','/shared/site-network-core.js','/shared/site-network-config.json','/shared/realtime-config.json']);
+const CONTROL_PATHS=new Set(['/site-network-sw.js','/shared/site-network.js','/shared/site-network-core.js','/shared/site-network-config.json','/shared/realtime.js','/shared/realtime-config.json']);
 const ROUTE_TTL=5*60000;
 
 export function mirrorOrigins(config,origin){

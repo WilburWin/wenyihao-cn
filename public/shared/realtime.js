@@ -3,6 +3,7 @@
   const nativeFetch=window.fetch.bind(window), game=location.pathname.split('/')[2];
   let socket=null, room='', opening=null, serial=0, rtt=0,endpoint=location.origin;
   const pending=new Map();
+  let exclusive=false;
   const socketUrl=(origin,code)=>origin.replace(/^http/,'ws')+`/realtime/${game}/${code}`;
   // Probes use ping only, always the same object, and never create or join a game.
   function probe(origin){
@@ -27,9 +28,15 @@
   }
   async function chooseEndpoint(){
     try{
-      const response=await nativeFetch('/shared/realtime-config.json',{cache:'no-cache',signal:AbortSignal.timeout(1500)});
-      if(!response.ok)return location.origin;
+      const response=await nativeFetch('/shared/realtime-config.json',{cache:'no-store',signal:AbortSignal.timeout(5000)});
+      if(!response.ok)return null;
       const config=await response.json();if(!config.enabledFor?.includes(location.origin))return location.origin;
+      // An independent store must never compete or fail over to another room backend.
+      if(config.exclusiveEndpoint){
+        exclusive=true;
+        if(config.exclusiveEndpoint!==`https://game.${location.hostname}`)return null;
+        return config.exclusiveEndpoint;
+      }
       const origins=[...new Set([location.origin,...(config.endpoints||[]).filter(value=>{
         try{const url=new URL(value);return url.protocol==='https:'&&url.origin===value&&!url.username&&!url.password;}catch{return false;}
       }).slice(0,2)])];
@@ -38,9 +45,12 @@
       const own=available.find(value=>value.origin===location.origin),best=available[0];
       // Avoid changing endpoints for measurement noise of only a few ms.
       return best&&(!own||best.rtt+20<own.rtt)?best.origin:location.origin;
-    }catch{return location.origin;}
+    }catch{return null;}
   }
-  const selection=chooseEndpoint().then(value=>{endpoint=value;return value;});
+  function selectRoute(){
+    return chooseEndpoint().then(value=>{endpoint=value;return value;});
+  }
+  let selection=selectRoute();
   function openSocket(origin,code){
     const ws=new WebSocket(socketUrl(origin,code));socket=ws;
     return new Promise((resolve,reject)=>{
@@ -63,14 +73,18 @@
     });
   }
   async function connect(code) {
-    await selection;
+    const current=selection??=selectRoute();
+    if(!await current){
+      if(selection===current)selection=null;
+      throw Error('联机地址配置错误或暂时无法读取，请重试');
+    }
     if(socket?.readyState===1&&room===code)return;
     if(opening?.code===code&&socket?.readyState===0)return opening.promise;
     if(socket)socket.close();room=code;
     const attempt={code};
     attempt.promise=(async()=>{
       try{await openSocket(endpoint,code);}
-      catch(error){if(room!==code||endpoint===location.origin)throw error;endpoint=location.origin;await openSocket(endpoint,code);}
+      catch(error){if(exclusive||room!==code||endpoint===location.origin)throw error;endpoint=location.origin;await openSocket(endpoint,code);}
       window.dispatchEvent(new CustomEvent('game-route',{detail:{origin:endpoint,optimized:endpoint!==location.origin}}));
     })().finally(()=>{if(opening===attempt)opening=null;});
     opening=attempt;return attempt.promise;

@@ -1,4 +1,5 @@
 {
+  "exclusiveEndpoint": "https://game.wenyihao.cn",
   "enabledFor": ["https://wenyihao.cn"],
   "endpoints": ["https://rt.wenyihao.cn"]
 }

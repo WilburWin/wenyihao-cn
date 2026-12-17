@@ -1,6 +1,6 @@
 # 个人网站与联机游戏
 
-一个逐步搭建起来的个人网站：全屏首页、GitHub 仓库、B站主页、联机游戏、照片墙、音乐播放器和留言板。页面使用 HTML、CSS 和原生 JavaScript，Cloudflare Worker 同时提供静态资源、实时连接与 API，GitHub 提交可触发自动部署。
+一个逐步搭建起来的个人网站：全屏首页、GitHub 仓库、B站主页、联机游戏、照片墙、音乐播放器和留言板。页面使用 HTML、CSS 和原生 JavaScript，Cloudflare Worker 提供静态资源与 API，三款游戏通过成都 ECS 联机，GitHub 提交可触发自动部署。
 
 ## 页面与功能
 
@@ -90,11 +90,11 @@ node scripts/music-session-key.mjs | npx wrangler secret put MUSIC_SESSION_KEY
 
 独立音乐服务采用香港区域偏好，浏览器仍访问主域名，无需新增 DNS 或重新配置登录密钥。主站保留会话加密和解密，服务绑定传递所需数据；账号凭据仍只在请求中临时使用。配置、验收与回退见 [音乐香港部署](docs/music-regional.md)。本地开发继续在本机处理音乐，无需启动第二个 Worker。
 
-独立 Ubuntu 游戏后端已提供准备方案，复用同一房间协议，暂未切换线上连接。部署、内部测试和切换限制见 [游戏服务器](docs/games-server.md)。
+独立 Ubuntu 游戏后端复用同一房间协议，生产连接使用 `game.wenyihao.cn`。部署、内部测试和切换限制见 [游戏服务器](docs/games-server.md)。
 
-后续采用 Cloudflare DNS 与音乐、ECS 主站与联机的混合架构，当前尚未切换。阶段、流量边界、登录影响和回退步骤见 [混合部署搬迁方案](docs/hybrid-migration.md)。
+当前采用[成都 ECS 子域名接入方案](docs/ecs-subdomains.md)，主站和音乐留在 Cloudflare。游戏是否切换取决于线上 `realtime-config.json` 的 `exclusiveEndpoint`。原[整站搬迁方案](docs/hybrid-migration.md)仅作备选。
 
-公开只读监控入口 `/admin/`，服务器每分钟上报概况，按每月 3 GB 设置出站预警和 Web 响应保护，微信日报通过 Server酱发送。隐私、脱敏访客城市、统计差异及回退见 [服务器监控](docs/server-monitor.md)。
+公开只读监控入口 [服务器状态](https://status.wenyihao.cn/)，主站 `/admin/` 保留作为备用入口，服务器每分钟上报概况，按每月 3 GB 设置出站预警和 Web 响应保护，微信日报通过 Server酱发送。隐私、脱敏访客城市、统计差异及回退见 [服务器监控](docs/server-monitor.md)。
 
 ## 内容维护
 

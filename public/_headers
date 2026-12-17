@@ -22,5 +22,11 @@
 /shared/site-network-core.js
   Cache-Control: no-cache
 
+/shared/realtime.js
+  Cache-Control: no-cache
+
+/shared/realtime-config.json
+  Cache-Control: no-store
+
 /shared/site-network-config.json
   Cache-Control: no-cache

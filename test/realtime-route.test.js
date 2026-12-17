@@ -5,13 +5,14 @@ import {readFile} from 'node:fs/promises';
 import {allowedGameOrigin} from '../worker/game-network.js';
 
 const source=await readFile(new URL('../public/shared/realtime.js',import.meta.url),'utf8');
-async function browser({enabled=true,failAlternate=false,handshake=1}={}){
+async function browser({enabled=true,failAlternate=false,handshake=1,exclusiveEndpoint=null,failDedicated=false,configFailures=0}={}){
   const origin='https://example.com',alternative='https://rt.example.com',sockets=[],messages=[],events=[];
   class FakeSocket{
     constructor(url){
       this.url=new URL(url);this.readyState=0;sockets.push(this);
       setTimeout(()=>{
         if(this.readyState!==0)return;
+        if(failDedicated&&this.url.hostname==='game.example.com'){this.onerror?.();return;}
         if(failAlternate&&this.url.hostname==='rt.example.com'&&!this.url.pathname.endsWith('/100')){this.onerror?.();return;}
         this.readyState=1;this.onopen?.();
       },handshake);
@@ -23,7 +24,7 @@ async function browser({enabled=true,failAlternate=false,handshake=1}={}){
     }
     close(){if(this.readyState===3)return;this.readyState=3;this.onclose?.();}
   }
-  const window={fetch:async()=>Response.json({enabledFor:enabled?[origin]:[],endpoints:[alternative]}),addEventListener(){},dispatchEvent:event=>events.push(event)};
+  const window={fetch:async()=>configFailures-->0?new Response(null,{status:503}):Response.json({enabledFor:enabled?[origin]:[],endpoints:[alternative],exclusiveEndpoint}),addEventListener(){},dispatchEvent:event=>events.push(event)};
   vm.runInNewContext(source,{window,location:new URL(origin+'/games/go/'),WebSocket:FakeSocket,URL,Response,AbortSignal,Map,JSON,Math,performance,
     setTimeout,clearTimeout,setInterval(){},CustomEvent:class{constructor(type,init){this.type=type;this.detail=init.detail;}},
     document:{createElement:()=>({style:{}}),addEventListener(){},getElementById(){return null;}}});
@@ -54,6 +55,27 @@ test('preview origins do not probe production endpoints and closed connections c
   await b.call('/api/join',{room:'321'});b.sockets.at(-1).close();
   assert.equal((await b.call('/api/ping')).status,200);
   assert.equal(b.sockets.length,2);assert.equal(b.sockets.every(socket=>socket.url.hostname==='example.com'),true);
+});
+
+test('exclusive rooms use one ECS endpoint even after reconnect, without probing CF',async()=>{
+  const b=await browser({exclusiveEndpoint:'https://game.example.com'});
+  await b.call('/api/join',{room:'321'});b.sockets.at(-1).close();
+  await b.call('/api/ping');
+  assert.deepEqual(b.sockets.map(s=>s.url.href),Array(2).fill('wss://game.example.com/realtime/go/321'));
+});
+
+test('a failed or invalid exclusive endpoint cannot fall back to a separate room store',async()=>{
+  const b=await browser({exclusiveEndpoint:'https://game.example.com',failDedicated:true});
+  await assert.rejects(b.call('/api/join',{room:'321'}),/无法连接/);
+  assert.deepEqual(b.sockets.map(s=>s.url.hostname),['game.example.com']);
+  const invalid=await browser({exclusiveEndpoint:'https://game.example.com.evil.test'});
+  await assert.rejects(invalid.call('/api/ping'),/配置错误/);assert.equal(invalid.sockets.length,0);
+});
+
+test('a transient config failure retries without opening a legacy room',async()=>{
+  const b=await browser({exclusiveEndpoint:'https://game.example.com',configFailures:1});
+  await assert.rejects(b.call('/api/ping'),/无法读取/);assert.equal(b.sockets.length,0);
+  await b.call('/api/ping');assert.deepEqual(b.sockets.map(s=>s.url.hostname),['game.example.com']);
 });
 
 test('RTT excludes the connection handshake and route selection time',async()=>{

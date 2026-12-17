@@ -1,6 +1,7 @@
 import {Guestbook, repositories, json} from './community.js';
 import {createMusicRouter,dispatchMusic} from './music-router.js';
 import {allowedGameOrigin} from './game-network.js';
+import realtime from '../public/shared/realtime-config.json' with {type:'json'};
 import {siteNetworkRequest} from './site-network.js';
 import {serverStatusRequest} from './server-status.js';
 import {downloadRequest} from './downloads.js';
@@ -39,6 +40,11 @@ async function application(request, env, ctx) {
       return env.GUESTBOOK.get(env.GUESTBOOK.idFromName('public-wall')).fetch(request);
     }
     if (url.pathname.startsWith('/realtime/')) {
+      // Stale clients (including the rt mirror) must not start a second set of rooms.
+      if(realtime.exclusiveEndpoint && (realtime.enabledFor.includes(url.origin)||
+          String(env.SITE_EDGE_ORIGINS||'').split(',').map(x=>x.trim()).includes(url.origin))){
+        return new Response('Game service moved. Reload the game.',{status:410,headers:{'Cache-Control':'no-store'}});
+      }
       const [, , game, room] = url.pathname.split('/');
       if (!games.has(game) || !/^[1-9]\d{2}$/.test(room || '')) return new Response('Invalid room', {status:400});
       if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('WebSocket required', {status:426});
