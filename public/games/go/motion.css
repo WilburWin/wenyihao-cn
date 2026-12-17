@@ -1,0 +1,28 @@
+/* 山月 · the same 19-line geometry and materials as the local motion study. */
+.scene-grain {overflow:hidden;background:linear-gradient(100deg,#07131e80,#07131d48 58%,#07131d90)}
+.moon-dust {position:absolute;width:3px;height:3px;border-radius:50%;background:#ffe9a9;box-shadow:0 0 7px 2px #ffbb5f8c;animation:moon-float 10s ease-in-out infinite}
+@keyframes moon-float {0%,100%{opacity:0;transform:translate(0,0)}45%{opacity:.72}90%{opacity:0;transform:translate(22px,-96px)}}
+.board-frame {background:linear-gradient(133deg,#b8874f,#543119 20%,#986339 62%,#4c2b16);border:1px solid #eab678;border-radius:6px;box-shadow:0 3px #613919,0 8px #36200e,0 10px 2px #130e0a,0 23px 58px #000b,inset 0 0 0 2px #43271099}
+.board {isolation:isolate;user-select:none;background:linear-gradient(136deg,#fff4c73b,transparent 48%,#80380c15),url('./board.webp') center/cover,#e6bc79;box-shadow:inset 0 0 16px #6c330c5c,0 0 0 1px #3e210e,0 0 0 3px #facc7a55}
+.board.playable {touch-action:none}
+.board-lines line {stroke:#4c2d13;stroke-width:1.52;vector-effect:none}
+.board-lines circle {fill:#34200d;r:5.8px}
+.intersection {width:5%;height:5%;overflow:visible}
+.stone-piece {display:block;position:relative;pointer-events:none;width:93.8%;aspect-ratio:1;border-radius:50%;opacity:1}
+.stone-piece.black {
+  background:radial-gradient(ellipse 45% 34% at 31% 19%,#88939b99,#4c566366 54%,transparent 99%),radial-gradient(circle at 38% 30%,#353f46 0%,#161c20 42%,#050709 74%,#2e3333 95%);
+  box-shadow:inset 0 1px 1px #b5cbd86b,inset 0 -2px 2px #0009,0 1px 1px #251703bf,1px 3px 4px #361e0ab5;
+}
+.stone-piece.white {
+  background:radial-gradient(ellipse 49% 36% at 33% 23%,#fff 5%,#fff8 58%,transparent),repeating-linear-gradient(var(--grain,31deg),#fffae813 0 2px,#af936307 3px 4px),radial-gradient(circle at 39% 26%,#fffefa 0%,#f7f4e9 43%,#d7d3c6 71%,#9d9282 88%);
+  box-shadow:inset 0 1px 1px white,inset 0 -1px 2px #957f5f80,0 1px 1px #5b3406b8,1px 3px 4px #44270991;
+}
+.stone-piece.last::after {content:'';position:absolute;inset:38%;background:#efc981;border-radius:50%;box-shadow:0 0 3px #fcd8927d}
+.stone-piece.white.last::after {background:#995328}
+.moon-halo,.moon-preview,.moon-lift {display:block;position:absolute;width:4.69%;aspect-ratio:1;border-radius:50%;pointer-events:none;translate:-50% -50%;z-index:3}
+.moon-halo {border:2px solid #fff1b5;box-shadow:0 0 7px #ffd381,inset 0 0 5px #fff0a8;z-index:5}
+.moon-preview {opacity:.52;z-index:4;transition:left 130ms ease-out,top 130ms ease-out}
+.cap {position:relative}
+.cap strong {display:inline-block}
+.moon-plus {position:absolute;color:#ffdb8c;font:bold 17px Georgia;right:0;top:0;pointer-events:none}
+@media(prefers-reduced-motion:reduce){.moon-dust{display:none;animation:none}.moon-preview{transition:none}}

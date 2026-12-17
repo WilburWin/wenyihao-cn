@@ -3,7 +3,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#08131d">
 <meta name="description" content="星弈围棋：19 路人机、联机、棋谱练习与本地双人。">
 <title>星弈 · 围棋棋室</title><link rel="stylesheet" href="./style.css">
-<link rel="stylesheet" href="fullscreen.css"><script src="/shared/site-network.js" defer></script></head><body>
+<link rel="stylesheet" href="fullscreen.css"><link rel="stylesheet" href="./motion.css"><script src="/shared/site-network.js" defer></script></head><body>
 <div class="scene-grain"></div><div class="scene-vignette"></div>
 <div class="app-shell">
   <header class="topbar">
@@ -50,10 +50,10 @@
     </aside>
     </div>
   </div>
-  <footer class="bottomline"><span>落子无悔 · 静待花开</span><span>STAR GO / 2026 <b class="app-version">v2.5</b></span></footer>
+  <footer class="bottomline"><span>落子无悔 · 静待花开</span><span>STAR GO / 2026 <b class="app-version">v3.0</b></span></footer>
 </div>
 <div id="resultModal" class="modal-layer hidden" role="dialog" aria-modal="true" aria-labelledby="resultHeadline"><div class="result-dialog"><span class="dialog-kicker">THE GAME IS FINISHED</span><div class="result-symbol">✦</div><h2 id="resultHeadline">本局结束</h2><p id="resultSummary"></p><div class="score-grid"><div><small>黑方</small><strong id="resultBlack">—</strong></div><div><small>白方 · 含贴目</small><strong id="resultWhite">—</strong></div><div><small>总手数</small><strong id="resultMoves">0</strong></div></div><p id="resultMethod" class="result-method"></p><div class="result-actions"><button id="resultRematch" class="solid-button">再来一局 <span>↻</span></button><button id="resultClose" class="line-button">查看棋盘</button></div></div></div>
 <div id="historyModal" class="modal-layer hidden" role="dialog" aria-modal="true" aria-labelledby="historyHeading"><div class="history-dialog"><div class="dialog-header"><div><span class="dialog-kicker">MY MATCHES</span><h2 id="historyHeading">对局记录</h2></div><button id="historyClose" class="close-button" aria-label="关闭">×</button></div><div id="historyList" class="history-list"></div><div class="pager"><button id="historyPrev">← 上一页</button><span id="historyPage">1 / 1</span><button id="historyNext">下一页 →</button></div><p class="history-footnote">记录保存在当前浏览器；可复盘或导出 SGF。</p></div></div>
 <div id="toast" class="toast hidden" role="status"></div>
-<script src="./config.js"></script><script src="./go-core.js"></script><script src="./kifu.js"></script><script src="./app.js"></script>
+<script src="./config.js"></script><script src="./go-core.js"></script><script src="./kifu.js"></script><script src="./board-motion.js"></script><script src="./app.js"></script>
 </body></html>
