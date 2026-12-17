@@ -186,7 +186,7 @@
   let autoPenalty = 1;
   const staticLayer = document.createElement("canvas");
   const staticCtx = staticLayer.getContext("2d");
-  let staticScale = 0;
+
 
   function effectiveDpr() {
     const raw = window.devicePixelRatio || 1;
@@ -224,7 +224,6 @@
     dom.motionCanvas.style.height = rect.height + "px";
     const scale = Math.min(w / WORLD_W, h / WORLD_H);
     view = { scale, ox: (w - WORLD_W * scale) / 2, oy: (h - WORLD_H * scale) / 2, dpr };
-    if (Math.abs(scale - staticScale) > 0.04) buildStaticLayer(scale);
     paintBackdrop();
     if (dom.qualityText) dom.qualityText.textContent = ui.quality.toUpperCase();
     ui.renderDirty = true;
@@ -233,131 +232,6 @@
   /* ------------------------------------------------------------------
    * 贴图 / 静态层 —— 渲染的桌子几何与物理几何完全一致
    * ---------------------------------------------------------------- */
-  const textures = {};
-  function loadImage(src) {
-    return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
-  }
-  async function preloadTextures() {
-    const list = [["felt", "./assets/textures/felt-pattern.svg"], ["wood", "./assets/textures/wood-grain.svg"]];
-    await Promise.all(list.map(async ([k, s]) => { try { textures[k] = await loadImage(s); } catch { } }));
-    buildStaticLayer(view.scale);
-    paintBackdrop();
-    ui.renderDirty = true;
-  }
-
-  function roundRect(c, x, y, w, h, r) {
-    const q = Math.min(r, w / 2, h / 2);
-    c.beginPath();
-    c.moveTo(x + q, y);
-    c.arcTo(x + w, y, x + w, y + h, q);
-    c.arcTo(x + w, y + h, x, y + h, q);
-    c.arcTo(x, y + h, x, y, q);
-    c.arcTo(x, y, x + w, y, q);
-    c.closePath();
-  }
-
-  /** 库边向台外的法线 */
-  function outwardNormal(s) {
-    const dx = s.x2 - s.x1, dy = s.y2 - s.y1;
-    const n = norm(-dy, dx);
-    const mx = (s.x1 + s.x2) / 2, my = (s.y1 + s.y2) / 2;
-    return (mx + n.x - TABLE.cx) ** 2 + (my + n.y - TABLE.cy) ** 2 >
-      (mx - TABLE.cx) ** 2 + (my - TABLE.cy) ** 2 ? n : { x: -n.x, y: -n.y };
-  }
-
-  /* ------------------------------------------------------------------
-   * 台面几何 → 绘制用多边形
-   * v0.8.0 的问题: 每段库边(含袋角斜切)各自按“离台心向外”挤出一个 40px 的梯形,
-   *   ① 袋角斜切的“外侧”其实朝向袋洞 → 棕色梯形盖在袋洞上;
-   *   ② 梯形之间的缝隙露出底下铺满的台呢 → 袋口外侧出现绿色方块;
-   *   ③ 每个梯形都从绿色渐变起步 → 袋角处出现一条条绿色高光。
-   * 现在改为: 木质库台 → 台呢(只覆盖可击球区 + 袋喉) → 袋洞(以袋角为边界) → 6 块整体库边胶条。
-   * ---------------------------------------------------------------- */
-  const CUSH_W = C.JAW_DEPTH;      // 库边胶条厚度 = 袋角斜切深度, 胶条背面正好与斜切末端对齐
-  const RAIL_W = 56;               // 胶条 + 木质库台总宽
-  const near = (ax, ay, bx, by, d) => Math.abs(ax - bx) < d && Math.abs(ay - by) < d;
-
-  const TABLE_GEOM = (() => {
-    const rails = CUSHIONS.filter(s => s.kind !== "jaw");
-    const jaws = CUSHIONS.filter(s => s.kind === "jaw");
-    const P = (x, y) => ({ x, y });
-    const cross = (a, b) => (a.x - TABLE.cx) * (b.y - TABLE.cy) - (a.y - TABLE.cy) * (b.x - TABLE.cx);
-
-    // 每段库边 + 两端的袋角 = 一整块胶条; nose 为朝向台面的轮廓(顺时针)
-    const pieces = rails.map(r => {
-      let a = P(r.x1, r.y1), b = P(r.x2, r.y2);
-      if (cross(a, b) < 0) [a, b] = [b, a];
-      const jawAt = pt => jaws.find(j => near(j.x1, j.y1, pt.x, pt.y, 3));
-      const ja = jawAt(a), jb = jawAt(b);
-      const nose = [];
-      if (ja) nose.push(P(ja.x2, ja.y2), P(ja.x1, ja.y1));
-      nose.push(a, b);
-      if (jb) nose.push(P(jb.x1, jb.y1), P(jb.x2, jb.y2));
-      const n = outwardNormal(r);
-      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-      return { rail: r, nose, n, ang: Math.atan2(my - TABLE.cy, mx - TABLE.cx) };
-    }).sort((p, q) => p.ang - q.ang);
-
-    // 袋洞轮廓: 两条袋角斜切 + 外侧椭圆 + 内侧微弧(与落袋判定圆对齐)
-    const holes = POCKETS.map(p => {
-      const js = jaws
-        .map(j => ({ j, d: Math.min(dist(j.x1, j.y1, p.x, p.y), dist(j.x2, j.y2, p.x, p.y)) }))
-        .sort((u, v) => u.d - v.d).slice(0, 2).map(u => u.j);
-      const A = { s: P(js[0].x1, js[0].y1), e: P(js[0].x2, js[0].y2) };
-      const B = { s: P(js[1].x1, js[1].y1), e: P(js[1].x2, js[1].y2) };
-      const theta = Math.atan2(B.e.y - A.e.y, B.e.x - A.e.x);
-      const rx = dist(A.e.x, A.e.y, B.e.x, B.e.y) / 2;
-      const ecx = (A.e.x + B.e.x) / 2, ecy = (A.e.y + B.e.y) / 2;
-      const out = norm(p.x - TABLE.cx, p.y - TABLE.cy);
-      const vx = -Math.sin(theta), vy = Math.cos(theta);
-      const ccw = vx * out.x + vy * out.y > 0;
-      // 外侧深度: 角袋接近正圆, 中袋受库台宽度限制
-      const ry = p.type === "corner" ? rx * 0.86 : Math.min(rx * 0.3, RAIL_W - CUSH_W - 2);
-      const mid = P((A.s.x + B.s.x) / 2, (A.s.y + B.s.y) / 2);
-      const din = norm(mid.x - p.x, mid.y - p.y);
-      const tgt = P(p.x + din.x * (p.r - 8), p.y + din.y * (p.r - 8));
-      const ctrl = P(2 * tgt.x - mid.x, 2 * tgt.y - mid.y);
-      return { p, A, B, theta, rx, ry, ecx, ecy, ccw, ctrl };
-    });
-    return { pieces, holes };
-  })();
-
-  function holePath(c, h) {
-    c.beginPath();
-    c.moveTo(h.A.s.x, h.A.s.y);
-    c.lineTo(h.A.e.x, h.A.e.y);
-    c.ellipse(h.ecx, h.ecy, h.rx, h.ry, h.theta, Math.PI, 0, h.ccw);
-    c.lineTo(h.B.s.x, h.B.s.y);
-    c.quadraticCurveTo(h.ctrl.x, h.ctrl.y, h.A.s.x, h.A.s.y);
-    c.closePath();
-  }
-
-  function feltPath(c) {
-    c.beginPath();
-    let first = true;
-    for (const pc of TABLE_GEOM.pieces) for (const pt of pc.nose) {
-      if (first) { c.moveTo(pt.x, pt.y); first = false; } else c.lineTo(pt.x, pt.y);
-    }
-    c.closePath();
-  }
-
-  function piecePath(c, pc) {
-    const nose = pc.nose;
-    c.beginPath();
-    c.moveTo(nose[0].x, nose[0].y);
-    for (let i = 1; i < nose.length; i++) c.lineTo(nose[i].x, nose[i].y);
-    // 背面: 库边线外移 CUSH_W, 与两端斜切末端相接
-    const last = nose[nose.length - 1], first = nose[0];
-    const bx = pc.n.x * CUSH_W, by = pc.n.y * CUSH_W;
-    const r = pc.rail;
-    const proj = pt => (pc.n.x ? { x: r.x1 + bx, y: pt.y } : { x: pt.x, y: r.y1 + by });
-    const pl = proj(last), pf = proj(first);
-    if (!near(pl.x, pl.y, last.x, last.y, 0.5)) c.lineTo(pl.x, pl.y);
-    c.lineTo(pf.x, pf.y);
-    c.closePath();
-  }
-
-  /** 房间背景, 画在整张画布上(含等比缩放留下的边), 与 CSS 背景一致 */
   let roomGrad = null, roomGradKey = "";
   function roomBackground() {
     const cv = dom.gameCanvas, key = cv.width + "x" + cv.height;
@@ -367,103 +241,6 @@
       roomGrad.addColorStop(0, "#2d2017"); roomGrad.addColorStop(.55, "#0c0e0d"); roomGrad.addColorStop(1, "#21170f");
     }
     return roomGrad;
-  }
-
-  function buildStaticLayer(scale) {
-    staticScale = Math.max(0.2, scale || 1);
-    staticLayer.width = Math.round(WORLD_W * staticScale);
-    staticLayer.height = Math.round(WORLD_H * staticScale);
-    const c = staticCtx;
-    c.setTransform(staticScale, 0, 0, staticScale, 0, 0);
-    c.clearRect(0, 0, WORLD_W, WORLD_H);
-
-    const bandX = TABLE.left - RAIL_W, bandY = TABLE.top - RAIL_W;
-    const bandW = TABLE.width + RAIL_W * 2, bandH = TABLE.height + RAIL_W * 2;
-
-    // 1. 外框
-    c.save();
-    c.shadowColor = "rgba(0,0,0,.72)"; c.shadowBlur = 30; c.shadowOffsetY = 18;
-    roundRect(c, 52, 36, 1496, 828, 52);
-    const body = c.createLinearGradient(0, 20, 0, WORLD_H);
-    body.addColorStop(0, "#7b4a25"); body.addColorStop(.2, "#4c2f1d"); body.addColorStop(1, "#231711");
-    c.fillStyle = body; c.fill();
-    c.restore();
-
-    // 2. 木质库台(整圈一块, 不再有缝)
-    c.save();
-    roundRect(c, bandX, bandY, bandW, bandH, 22);
-    const wood = c.createLinearGradient(0, bandY, 0, bandY + bandH);
-    wood.addColorStop(0, "#8a5429"); wood.addColorStop(.5, "#6a3e1f"); wood.addColorStop(1, "#4e2d17");
-    c.fillStyle = wood; c.fill();
-    if (textures.wood) {
-      try { c.clip(); c.globalAlpha = .22; c.fillStyle = c.createPattern(textures.wood, "repeat"); c.fillRect(bandX, bandY, bandW, bandH); } catch { }
-    }
-    c.restore();
-    c.save(); roundRect(c, 64, 48, 1472, 804, 46);
-    c.strokeStyle = "#c8a771"; c.lineWidth = 6; c.stroke(); c.restore();
-
-    // 3. 台呢: 只铺在胶条围出的区域(含袋喉)
-    const felt = c.createRadialGradient(TABLE.cx, TABLE.cy - 40, 80, TABLE.cx, TABLE.cy, 860);
-    felt.addColorStop(0, "#189a5d"); felt.addColorStop(.6, "#0d7e49"); felt.addColorStop(1, "#08603a");
-    c.save();
-    feltPath(c); c.fillStyle = felt; c.fill();
-    if (textures.felt) {
-      try { c.clip(); c.globalAlpha = .12; c.fillStyle = c.createPattern(textures.felt, "repeat"); c.fillRect(bandX, bandY, bandW, bandH); } catch { }
-    }
-    c.restore();
-
-    // 4. 袋洞: 以两条袋角为边界, 不会盖到库边, 也不会漏出台呢
-    for (const h of TABLE_GEOM.holes) {
-      const p = h.p;
-      const g = c.createRadialGradient(p.x, p.y, 2, p.x, p.y, h.rx * 1.25);
-      g.addColorStop(0, "#000"); g.addColorStop(.7, "#040605"); g.addColorStop(1, "#141a17");
-      c.save();
-      holePath(c, h); c.fillStyle = g; c.fill();
-      c.clip();                                   // 袋内深度阴影
-      c.strokeStyle = "rgba(0,0,0,.85)"; c.lineWidth = 7; holePath(c, h); c.stroke();
-      c.restore();
-    }
-
-    // 5. 胶条投在台呢上的阴影
-    c.save();
-    feltPath(c); c.clip();
-    c.shadowColor = "rgba(0,0,0,.55)"; c.shadowBlur = 10;
-    c.strokeStyle = "rgba(0,0,0,.35)"; c.lineWidth = 3;
-    for (const pc of TABLE_GEOM.pieces) {
-      c.beginPath(); pc.nose.forEach((pt, i) => (i ? c.lineTo(pt.x, pt.y) : c.moveTo(pt.x, pt.y))); c.stroke();
-    }
-    c.restore();
-
-    // 6. 胶条: 每段库边连同两端袋角是一个整体多边形
-    for (const pc of TABLE_GEOM.pieces) {
-      const r = pc.rail;
-      const g = c.createLinearGradient(r.x1, r.y1, r.x1 + pc.n.x * CUSH_W, r.y1 + pc.n.y * CUSH_W);
-      g.addColorStop(0, "#14955a"); g.addColorStop(.45, "#0c7443"); g.addColorStop(1, "#07482a");
-      piecePath(c, pc); c.fillStyle = g; c.fill();
-      c.strokeStyle = "rgba(0,0,0,.35)"; c.lineWidth = 1; c.stroke();
-      // 胶条鼻线高光(只描直边, 袋角处收细)
-      c.strokeStyle = "rgba(120,255,190,.32)"; c.lineWidth = 1.6;
-      c.beginPath(); c.moveTo(r.x1, r.y1); c.lineTo(r.x2, r.y2); c.stroke();
-    }
-    // 7. 库钉(居中于木质库台)
-    c.fillStyle = "rgba(246,229,182,.78)";
-    const off = CUSH_W + (RAIL_W - CUSH_W) / 2;
-    for (let i = 1; i <= 7; i++) {
-      if (i === 4) continue;
-      const x = TABLE.left + TABLE.width * (i / 8);
-      diamond(c, x, TABLE.top - off); diamond(c, x, TABLE.bottom + off);
-    }
-    for (let i = 1; i <= 3; i++) {
-      const y = TABLE.top + TABLE.height * (i / 4);
-      diamond(c, TABLE.left - off, y); diamond(c, TABLE.right + off, y);
-    }
-
-    // 8. 开球线 + 置球点
-    c.strokeStyle = "rgba(255,255,255,.16)"; c.lineWidth = 2;
-    c.beginPath(); c.moveTo(C.HEAD_STRING_X, TABLE.top); c.lineTo(C.HEAD_STRING_X, TABLE.bottom); c.stroke();
-    c.fillStyle = "rgba(255,255,255,.28)";
-    c.beginPath(); c.arc(C.FOOT_SPOT.x, C.FOOT_SPOT.y, 3.6, 0, Math.PI * 2); c.fill();
-    c.beginPath(); c.arc(C.HEAD_STRING_X, TABLE.cy, 3.2, 0, Math.PI * 2); c.fill();
   }
 
   function paintBackdrop() {
@@ -476,54 +253,12 @@
     baseCtx.drawImage(staticLayer, 0, 0, WORLD_W, WORLD_H);
   }
 
-  function diamond(c, x, y) {
-    c.save(); c.translate(x, y); c.rotate(Math.PI / 4); c.fillRect(-3.4, -3.4, 6.8, 6.8); c.restore();
-  }
-
-  /* ------------------------------------------------------------------
-   * 球贴图
-   * ---------------------------------------------------------------- */
   const BALL_COLORS = {
     1: "#f0c31f", 2: "#245fc8", 3: "#e63c35", 4: "#7b3ab8", 5: "#e87720", 6: "#159355",
     7: "#7b1f24", 8: "#111413", 9: "#f0c31f", 10: "#245fc8", 11: "#e63c35",
     12: "#7b3ab8", 13: "#e87720", 14: "#159355", 15: "#7b1f24"
   };
-  const sprites = new Map();
-  const S = 128, SPR_R = 52, SPR_SIZE = BALL_R * 2.6;
-  let lightingSprite = null;
-  function makeSprite(paint) {
-    const c = document.createElement("canvas");
-    c.width = c.height = S;
-    paint(c.getContext("2d"));
-    return c;
-  }
-  function buildSprite(id) {
-    const c = makeSprite(g => {
-      const cx = S / 2, cy = S / 2, r = SPR_R;
-      const white = id === 0 || id > 8;
-      const grad = g.createRadialGradient(cx - r * .38, cy - r * .45, r * .08, cx + r * .07, cy + r * .05, r * 1.18);
-      if (white) {
-        grad.addColorStop(0, "#fffefa"); grad.addColorStop(.63, "#f2efe6"); grad.addColorStop(1, "#aca99f");
-      } else {
-        grad.addColorStop(0, "#fff8df"); grad.addColorStop(.16, BALL_COLORS[id]);
-        grad.addColorStop(.76, BALL_COLORS[id]); grad.addColorStop(1, "#181d1b");
-      }
-      g.fillStyle = grad; g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fill();
-    });
-    sprites.set(id, c);
-  }
-  for (let i = 0; i <= 15; i++) buildSprite(i);
-  lightingSprite = makeSprite(g => {
-    const cx = S / 2, cy = S / 2, r = SPR_R;
-    const rim = g.createRadialGradient(cx - 13, cy - 17, 8, cx + 10, cy + 9, 70);
-    rim.addColorStop(0, "rgba(255,255,255,.13)");
-    rim.addColorStop(.55, "rgba(0,0,0,0)");
-    rim.addColorStop(.83, "rgba(0,0,0,.13)");
-    rim.addColorStop(1, "rgba(0,0,0,.50)");
-    g.fillStyle = rim; g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fill();
-    g.fillStyle = "rgba(255,255,255,.35)";
-    g.beginPath(); g.ellipse(cx - 18, cy - 23, 12, 6, -.48, 0, Math.PI * 2); g.fill();
-  });
+  const art = window.createBilliardsArt(staticCtx, ctx, rolling, BALL_COLORS, drawStripe, drawNumber, drawCueSpots);
 
   // 每颗球的数字与条纹在 3D 球面上，不是把整张 2D 球图旋转成风车。
   // 在表现层读四元数：光源固定，球面上的花纹才会随台面位移转动。
@@ -733,38 +468,71 @@
         if (e.strength >= 160) play("rail", clamp(e.strength / 3000, .08, .32));
       } else if (e.t === "pocket") {
         play("pocket", .5);
-        spawnBurst(e.x, e.y, e.id);
       }
     }
     evs.length = 0;
   }
 
   /* ------------------------------------------------------------------
-   * 粒子
+   * 表现时钟：只缩放经过的时间，不缩放初速度、摩擦或固定物理步长。
    * ---------------------------------------------------------------- */
-  const particles = [];
-  function spawnBurst(x, y, id) {
-    for (let i = 0; i < 10; i++) {
-      const a = Math.random() * Math.PI * 2, s = 40 + Math.random() * 90;
-      particles.push({
-        x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 20,
-        life: .3 + Math.random() * .2, max: .5, size: 1.4 + Math.random() * 2.6,
-        color: id === 0 ? "#fff" : BALL_COLORS[id] || "#fff"
-      });
-    }
-    if (particles.length > 90) particles.splice(0, particles.length - 90);
+  const PLAYBACK_RATE = 0.75;
+  const STRIKE_TIME = 0.11, FOLLOW_TIME = 0.27, FLASH_TIME = 0.155;
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const flashes = [], drops = [], trail = [];
+  let clock = 0, stroke = null;
+
+  function resetMotion() {
+    stroke = null;
+    clock = accumulator = 0;
+    drops.length = flashes.length = trail.length = 0;
+    match.events.length = 0;
   }
-  function stepParticles(dt) {
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const p = particles[i];
-      p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= .95; p.vy *= .95; p.life -= dt;
-      if (p.life <= 0) particles.splice(i, 1);
+
+  function advanceEffects(dt) {
+    clock += dt;
+    if (stroke && clock - stroke.impact >= FOLLOW_TIME) stroke = null;
+    while (drops.length && clock - drops[0].t >= art.dropTime) drops.shift();
+    while (flashes.length && clock - flashes[0].time >= FLASH_TIME) flashes.shift();
+    while (trail.length && clock - trail[0].t >= 0.037) trail.shift();
+  }
+
+  // 在 rolling.advance 移除已落袋球的姿态之前，保存最后一帧位置和球面方向。
+  function captureEffects() {
+    const cue = match.cue();
+    for (const e of match.events) {
+      if (e.t === "pocket") {
+        const b = match.ball(e.id);
+        drops.push({ b, p: POCKETS[e.pocket], x: b.px, y: b.py, q: rolling.orientation(b.id), t: clock });
+      } else if (!reducedMotion.matches && flashes.length < 40) {
+        if (e.t === "cue" && stroke) {
+          flashes.push({ t: e.t, time: clock, x: stroke.x - BALL_R * Math.cos(stroke.angle),
+            y: stroke.y - BALL_R * Math.sin(stroke.angle) });
+        } else if ((e.t === "ball" || e.t === "rail") && e.strength >= 95) {
+          flashes.push({ ...e, time: clock });
+        }
+      }
+    }
+    if (!reducedMotion.matches && cue && !cue.pocketed && cue.speed > 650) {
+      trail.push({ x: cue.x, y: cue.y, t: clock });
     }
   }
 
-  /* ------------------------------------------------------------------
-   * 渲染
-   * ---------------------------------------------------------------- */
+  function drawStroke() {
+    const { angle, spin, power, impact } = stroke;
+    const elapsed = clock - impact;
+    const pull = 42 + power * 91;
+    if (elapsed < -STRIKE_TIME) {
+      const k = 1 + (elapsed + STRIKE_TIME) / 0.235;
+      art.cueStick(stroke, angle, spin, 17 + (pull - 17) * Math.sin(k * Math.PI / 2));
+    } else if (elapsed < 0) {
+      art.cueStick(stroke, angle, spin, pull * (1 - (1 + elapsed / STRIKE_TIME) ** 2));
+    } else {
+      const k = elapsed / FOLLOW_TIME;
+      art.cueStick(stroke, angle, spin, -21 * Math.sin(Math.sqrt(k) * Math.PI), 1 - k);
+    }
+  }
+
   function draw() {
     // 只清理透明运动图层；大幅减少移动中整张球桌的重复绘制。
     const cv = dom.motionCanvas;
@@ -777,45 +545,25 @@
     if (needsCallLocal()) drawPocketChoices();
 
     const aiming = canAimLocally();
-    if (aiming) { drawAimGuide(); drawCue(); }
+    if (aiming) drawAimGuide();
     else if (ui.mode === "solo" && ui.aiThinking && !match.moving()) drawAiIndicator();
 
     // 两个固定物理步之间做位置插值；球的位置仅影响显示，不写回联机物理状态。
-    const alpha = (match.phase === PHASE.SHOOTING || match.moving()) ?
+    const windingUp = stroke && clock < stroke.impact;
+    const alpha = !windingUp && (match.phase === PHASE.SHOOTING || match.moving()) ?
       clamp(accumulator / PHYS.fixedDt, 0, 1) : 1;
     const visibleBalls = [];
     for (const b of match.balls) if (!b.pocketed) {
       const pos = smoothPosition(b, alpha);
       visibleBalls.push({ id: b.id, x: pos.x, y: pos.y, r: b.r });
     }
-    // 阴影先于任何球绘制，不会盖住密集球堆中的其他球。
-    ctx.fillStyle = "rgba(0,0,0,.27)";
-    for (const b of visibleBalls) {
-      ctx.beginPath(); ctx.ellipse(b.x + 3, b.y + 9, b.r * .86, b.r * .34, 0, 0, Math.PI * 2); ctx.fill();
-    }
-    for (const b of visibleBalls) drawBall(b);
-    drawParticles();
-  }
-
-  function drawBall(b) {
-    const sprite = sprites.get(b.id);
-    if (!sprite) return;
-    const q = rolling.orientation(b.id);
-    ctx.drawImage(sprite, b.x - SPR_SIZE / 2, b.y - SPR_SIZE / 2, SPR_SIZE, SPR_SIZE);
-    ctx.save();
-    ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.clip();
-    if (b.id > 8) drawStripe(b, q);
-    if (b.id === 0) drawCueSpots(b, q);
-    else { drawNumber(b, q, false); drawNumber(b, q, true); }
-    ctx.restore();
-    ctx.drawImage(lightingSprite, b.x - SPR_SIZE / 2, b.y - SPR_SIZE / 2, SPR_SIZE, SPR_SIZE);
-  }
-
-  function drawParticles() {
-    for (const p of particles) {
-      ctx.save(); ctx.globalAlpha = clamp(p.life / p.max, 0, 1);
-      ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-    }
+    art.drawTrail(trail);
+    for (const b of visibleBalls) art.shadow(b);
+    for (const b of visibleBalls) art.ball(b);
+    for (const drop of drops) if (drop.b.pocketed) art.drawDrop(drop, clock);
+    if (aiming) art.cueStick(match.cue(), ui.aimAngle, ui.spin, ui.power ? 42 + ui.power * 91 : 17);
+    else if (stroke) drawStroke();
+    for (const e of flashes) art.flash(e, (clock - e.time) / FLASH_TIME);
   }
 
   /** 白球沿 angle 射出后, 第一个接触的球 */
@@ -872,7 +620,7 @@
     const ex = cue.x + Math.cos(ui.aimAngle) * t, ey = cue.y + Math.sin(ui.aimAngle) * t;
 
     ctx.save();
-    ctx.setLineDash([11, 9]); ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,.85)";
+    ctx.setLineDash([8, 8]); ctx.lineWidth = 1.9; ctx.strokeStyle = "#f6ffe4ad";
     ctx.beginPath(); ctx.moveTo(cue.x, cue.y); ctx.lineTo(ex, ey); ctx.stroke();
     ctx.setLineDash([]);
 
@@ -882,7 +630,7 @@
       ctx.beginPath(); ctx.arc(ex, ey, cue.r, 0, Math.PI * 2); ctx.stroke();
       // 目标球走向
       const dir = norm(hit.ball.x - ex, hit.ball.y - ey);
-      ctx.strokeStyle = "rgba(252,218,112,.85)"; ctx.lineWidth = 2.4;
+      ctx.strokeStyle = "#edcc83c0"; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.moveTo(hit.ball.x, hit.ball.y);
       ctx.lineTo(hit.ball.x + dir.x * 150, hit.ball.y + dir.y * 150); ctx.stroke();
       // 白球分离方向(切线)
@@ -894,26 +642,6 @@
         ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(ex + tan.x * 96, ey + tan.y * 96); ctx.stroke();
       }
     }
-    ctx.restore();
-  }
-
-  function drawCue() {
-    const cue = match.cue(); if (!cue) return;
-    const ax = Math.cos(ui.aimAngle), ay = Math.sin(ui.aimAngle);
-    const pull = ui.charging ? 34 + ui.power * 130 : 28;
-    // 杆头偏移反映击球点
-    const px = -ay * ui.spin.x * BALL_R * 0.55, py = ax * ui.spin.x * BALL_R * 0.55;
-    const tipX = cue.x - ax * (cue.r + pull) + px, tipY = cue.y - ay * (cue.r + pull) + py;
-    const buttX = tipX - ax * 430, buttY = tipY - ay * 430;
-    ctx.save();
-    ctx.lineCap = "round"; ctx.shadowColor = "rgba(0,0,0,.45)"; ctx.shadowBlur = 8; ctx.shadowOffsetY = 5;
-    const g = ctx.createLinearGradient(buttX, buttY, tipX, tipY);
-    g.addColorStop(0, "#5a2414"); g.addColorStop(.34, "#9a4a21");
-    g.addColorStop(.38, "#d7b675"); g.addColorStop(1, "#efd6a1");
-    ctx.strokeStyle = g; ctx.lineWidth = 11;
-    ctx.beginPath(); ctx.moveTo(buttX, buttY); ctx.lineTo(tipX, tipY); ctx.stroke();
-    ctx.strokeStyle = "#cfe9ea"; ctx.lineWidth = 4.2;
-    ctx.beginPath(); ctx.moveTo(tipX, tipY); ctx.lineTo(tipX + ax * 9, tipY + ay * 9); ctx.stroke();
     ctx.restore();
   }
 
@@ -938,16 +666,9 @@
     if (match.kitchen) {
       // 只染台呢, 不染袋洞
       ctx.save();
-      feltPath(ctx); ctx.clip();
-      ctx.beginPath(); ctx.rect(0, 0, WORLD_W, WORLD_H);
-      for (const h of TABLE_GEOM.holes) {
-        ctx.moveTo(h.A.s.x, h.A.s.y); ctx.lineTo(h.A.e.x, h.A.e.y);
-        ctx.ellipse(h.ecx, h.ecy, h.rx, h.ry, h.theta, Math.PI, 0, h.ccw);
-        ctx.lineTo(h.B.s.x, h.B.s.y); ctx.quadraticCurveTo(h.ctrl.x, h.ctrl.y, h.A.s.x, h.A.s.y); ctx.closePath();
-      }
-      ctx.clip("evenodd");
+      art.clipKitchen();
       ctx.fillStyle = "rgba(90,200,255,.10)";
-      ctx.fillRect(TABLE.left - CUSH_W, TABLE.top - CUSH_W, C.HEAD_STRING_X - TABLE.left + CUSH_W, TABLE.height + CUSH_W * 2);
+      ctx.fillRect(TABLE.left, TABLE.top, C.HEAD_STRING_X - TABLE.left, TABLE.height);
       ctx.restore();
       ctx.strokeStyle = "rgba(120,215,255,.55)"; ctx.lineWidth = 2.4;
       ctx.beginPath(); ctx.moveTo(C.HEAD_STRING_X, TABLE.top); ctx.lineTo(C.HEAD_STRING_X, TABLE.bottom); ctx.stroke();
@@ -1004,6 +725,7 @@
   }
   function setPower(v) {
     ui.power = clamp(v, 0, 1);
+    ui.renderDirty = true;
     const pct = Math.round(ui.power * 100);
     const vertical = !window.matchMedia("(max-width:650px)").matches;
     if (vertical) { dom.powerFill.style.height = pct + "%"; dom.powerFill.style.width = "calc(100% - 4px)"; }
@@ -1301,6 +1023,10 @@
     const pre = broadcast && ui.mode === "lan" && lan.isHost ? match.snapshot() : null;
     const v = exact || C.shotVelocity(angle, power);
     if (!match.shoot(angle, power, spin, v)) return false;
+    // 玩家已经手动拉杆；只有 AI 需要演示完整后撤。联机双方的前送时间相同。
+    const windup = ui.mode === "solo" && shooter === "p2" ? 0.235 : 0;
+    const cue = match.cue();
+    stroke = { x: cue.x, y: cue.y, angle, power, spin: { ...spin }, impact: clock + windup + STRIKE_TIME };
     setPower(0);
     ui.charging = false;
     setNotice("shooting", { player: shooter });
@@ -1494,7 +1220,7 @@
     match.rules = Object.assign(match.rules, rules);
     if (series) match.newSeries(); else match.reset();
     rolling.reset(match.balls);
-    particles.length = 0;
+    resetMotion();
     ui.spin = { x: 0, y: 0 };
     ui.awaitingRemote = false;
     setPower(0);
@@ -1531,7 +1257,7 @@
       match.setFreeplayLayout(layout);
     }
     rolling.reset(match.balls);
-    particles.length = 0;
+    resetMotion();
     ui.spin = { x: 0, y: 0 };
     setPower(0); updateSpinUI();
     dom.gameOver.classList.add("hidden");
@@ -1682,6 +1408,7 @@
     const fresh = lan.freshJoin; lan.freshJoin = false;
     const newFrame = (fresh || (snap.gameNo != null && snap.gameNo !== match.gameNo)) && !snap.gameOver;
     match.restore(snap);
+    resetMotion();
     rolling.reset(match.balls);
     ui.awaitingRemote = false;
     if (newFrame) {
@@ -1731,6 +1458,7 @@
       match.forceStop();
       match.phase = PHASE.AIM;
       match.restore(pl.pre);
+      resetMotion();
       rolling.reset(match.balls);
     }
     doShoot(pl.angle, pl.power, pl.spin || { x: 0, y: 0 }, false,
@@ -2164,7 +1892,7 @@
   });
   dom.qualitySelect.addEventListener("change", () => {
     ui.quality = dom.qualitySelect.value;
-    autoPenalty = 1; staticScale = 0;
+    autoPenalty = 1;
     resizeCanvas();
   });
 
@@ -2261,23 +1989,28 @@
     lastTs = ts;
 
     if (document.hidden) { lastTs = 0; accumulator = 0; requestAnimationFrame(frame); return; }
-    const busy = match.phase === PHASE.SHOOTING || match.moving() || particles.length > 0;
+    const busy = match.phase === PHASE.SHOOTING || match.moving() ||
+      stroke !== null || drops.length > 0 || flashes.length > 0 || trail.length > 0;
     if (busy) {
       activeFrames++;
       if (dt > 0.021) slowFrames++;
-      accumulator += dt;
+      accumulator += dt * PLAYBACK_RATE;
       let steps = 0;
       const maxSteps = PHYS.maxSubSteps * 3;
       while (accumulator >= PHYS.fixedDt && steps < maxSteps) {
-        const settled = match.step(PHYS.fixedDt);
-        rolling.advance(match.balls, PHYS.fixedDt);
-        stepParticles(PHYS.fixedDt);
         accumulator -= PHYS.fixedDt;
         steps++;
+        advanceEffects(PHYS.fixedDt);
+        if (stroke && clock < stroke.impact) continue;
+        // 尾帧只更新视觉效果，不为已结算的局面额外执行物理步。
+        if (match.phase !== PHASE.SHOOTING && !match.moving()) continue;
+        const settled = match.step(PHYS.fixedDt);
+        captureEffects();
+        consumeEvents();
+        rolling.advance(match.balls, PHYS.fixedDt);
         if (settled) { onSettled(match.lastResult); break; }
       }
       if (accumulator > 0.25) accumulator = 0;
-      consumeEvents();
       ui.renderDirty = true;
     } else {
       accumulator = 0;
@@ -2327,9 +2060,13 @@
   if (dom.linkSignalUrl) dom.linkSignalUrl.value = normalizeUrl(NET.signalingUrl || DEFAULT_SIGNAL);
   applyLanMode();
   switchNetworkTab("link");
-  buildStaticLayer(1);
+  // 一次生成木纹与台呢。缩放和切换画质只重采样，不重复生成纹理。
+  const textureScale = 1.5;
+  staticLayer.width = WORLD_W * textureScale;
+  staticLayer.height = WORLD_H * textureScale;
+  staticCtx.scale(textureScale, textureScale);
+  art.tableArt();
   resizeCanvas();
-  preloadTextures();
   updateSpinUI();
   newGame(true);
   requestAnimationFrame(frame);

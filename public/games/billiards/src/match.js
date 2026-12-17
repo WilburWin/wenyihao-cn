@@ -153,14 +153,14 @@
             shot.railed.add(b.id);
             if (shot.firstContact !== null) shot.railAfterContact = true;
           }
-          ev.push({ t: "rail", id: b.id, strength });
+          ev.push({ t: "rail", id: b.id, strength, x: b.x, y: b.y });
         },
         onContact: (a, b, strength) => {
           if (shot && shot.firstContact === null) {
             if (a.id === 0 && b.id !== 0) shot.firstContact = b.id;
             else if (b.id === 0 && a.id !== 0) shot.firstContact = a.id;
           }
-          ev.push({ t: "ball", strength });
+          ev.push({ t: "ball", strength, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
         },
         onPocket: (b, p) => {
           if (shot) {

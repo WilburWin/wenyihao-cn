@@ -983,3 +983,29 @@ dialog::backdrop { background:rgba(0,0,0,.68); backdrop-filter:blur(4px); }
   position:absolute; pointer-events:none; touch-action:none; z-index:1;
   display:block; background:transparent; max-width:none; max-height:none;
 }
+
+/* Short landscape screens: keep the scoreboard beside the table. */
+@media (min-width:651px) and (max-width:930px) and (max-height:520px) {
+  .app-shell { display:grid; grid-template-columns:192px minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto; padding:6px; gap:5px; }
+  .topbar { display:flex; flex-direction:column; align-items:stretch; gap:4px; overflow-y:auto; }
+  .scoreboard { order:-1; flex:0 0 auto; height:auto; grid-template-columns:1fr; border-radius:13px; }
+  .player-card { padding:5px 8px; gap:2px; }
+  .player-head { gap:5px; }
+  .avatar { width:20px; height:20px; }
+  .player-detail { gap:1px; }
+  .scoreboard :is(.mini-balls,.strip-balls,.target-line,.pocketed-line) { min-height:16px; }
+  .scoreboard .hud-ball { width:16px; flex-basis:16px; }
+  .score-center { display:grid; grid-template-columns:1fr 1fr; align-items:center; padding:3px; }
+  .score-center strong#scoreText { font-size:18px; }
+  .score-center > span[class] { margin:0; padding:0; }
+  .score-center .mode-badges { grid-column:span 2; margin-top:2px; }
+  .event-panel { flex:1 0 62px; }
+  .header-actions { order:-1; align-self:stretch; flex-wrap:nowrap; gap:4px; }
+  .header-actions .icon-btn { min-width:0; min-height:34px; flex:1; padding:0; font-size:12px; }
+  .game-layout { gap:4px; grid-template-columns:52px minmax(0,1fr); }
+  .footer { grid-column:span 2; }
+  .table-wrap { border-radius:15px; }
+  .table-wrap .status-pill { bottom:2px; padding:2px 6px; }
+  .table-wrap .perf-chip { top:2px; right:6px; padding:1px 4px; font-size:8px; }
+  .table-wrap :is(.ball-in-hand,.call-pocket) { top:20px; padding:3px 7px; white-space:nowrap; }
+}
