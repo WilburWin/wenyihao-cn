@@ -42,3 +42,7 @@ async function refresh(){
   finally{busy=false;}
 }
 refresh();setInterval(refresh,60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+
+// 独立监控域名仍然只展示公开统计。
+const manageFriends=$('manage-friends');
+if(manageFriends&&location.hostname!=='status.wenyihao.cn')manageFriends.hidden=false;

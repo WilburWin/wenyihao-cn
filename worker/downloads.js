@@ -19,6 +19,16 @@ export async function equalSecret(a,b){
   const hash=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
   const [x,y]=await Promise.all([hash(a),hash(b)]);let diff=0;for(let i=0;i<x.length;i++)diff|=x[i]^y[i];return diff===0;
 }
+const codePrefix='friend-code:';
+const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+async function digestKey(value){
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
+}
+function createCode(){
+  const raw=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>alphabet[n%32]).join('');
+  return raw.match(/.{4}/g).join('-');
+}
 export function safePath(value){
   if(typeof value!=='string'||value.length>1024||!value.startsWith('/')||/[\\\x00-\x1f\x7f%]/.test(value)||value.split('/').some(x=>x==='.'||x==='..')||value.includes('//'))throw Error('文件路径无效。');
   return value.length>1?value.replace(/\/$/,''):value;
@@ -56,8 +66,52 @@ export class DownloadBridge{
       try{ws.send(JSON.stringify({id,...message}));}catch(error){clearTimeout(timer);this.pending.delete(id);reject(error);}
     });
   }
+  async activeCode(id){
+    const row=await this.ctx.storage.get(codePrefix+id);
+    return row?.until>Date.now()?row:null;
+  }
+  async manageCodes(request){
+    if(request.method!=='POST')return reply({message:'请使用 POST。'},405);
+    const url=new URL(request.url);
+    if(request.headers.get('Origin')!==url.origin||(this.env.GAME_SITE_ORIGIN&&url.origin!==this.env.GAME_SITE_ORIGIN))return reply({message:'来源验证失败。'},403);
+    const secret=this.env.TOOLS_FRIEND_ADMIN_PASSWORD;
+    if(!secret||secret.length<16||[this.env.DOWNLOAD_ACCESS_CODE,this.env.DOWNLOAD_BRIDGE_KEY,this.env.TOOLS_FEEDBACK_ADMIN_KEY,this.env.TOOLS_PAYMENT_ADMIN_KEY].includes(secret))return reply({message:'尚未配置独立的访问码管理密码。'},503);
+    const ip=await digestKey(request.headers.get('CF-Connecting-IP')||'local');
+    const denied=await this.ctx.storage.get('friend-denied:'+ip);
+    if(denied?.count>=8&&denied.until>Date.now())return reply({message:'尝试次数过多，请稍后再试。'},429);
+    if(!await this.allow('friend-admin:'+ip,120))return reply({message:'请求频繁，请稍后再试。'},429);
+    if(!await equalSecret(request.headers.get('Authorization'),'Bearer '+encodeURIComponent(secret))){
+      await this.allow('friend-denied:'+ip,8);
+      return reply({message:'管理密码不正确。'},401);
+    }
+    const storage=this.ctx.storage;
+    if(denied)await storage.delete('friend-denied:'+ip);
+    const action=url.pathname.split('/').at(-1);
+    let body;
+    try{
+      if(!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')||'')||Number(request.headers.get('Content-Length'))>1024)throw Error();
+      const text=await request.text();if(text.length>1024)throw Error();body=JSON.parse(text);
+      if(!body||typeof body!=='object'||Array.isArray(body))throw Error();
+    }catch{return reply({message:'请求格式有误。'},400);}
+    let issued;
+    if(action==='create'){
+      const {hours,label=''}=body;
+      if(!Number.isInteger(hours)||hours<1||hours>168||typeof label!=='string'||label.length>32)return reply({message:'请输入 1–168 的整数小时，备注最多 32 字。'},400);
+      const code=createCode(),id=await digestKey(code),created=Date.now(),until=created+hours*3600000;
+      await storage.put(codePrefix+id,{created,until,label:label.trim(),suffix:code.slice(-4)});
+      issued={id,code,until};
+    }else if(action==='revoke'){
+      if(typeof body.id!=='string'||!/^[a-f0-9]{64}$/.test(body.id))return reply({message:'访问码编号无效。'},400);
+      await storage.delete(codePrefix+body.id);
+    }else if(action!=='list')return reply({message:'Not found'},404);
+    const rows=await storage.list({prefix:codePrefix});
+    const now=Date.now(),items=[];
+    for(const [key,row] of rows)if(row.until>now)items.push({id:key.slice(codePrefix.length),label:row.label,suffix:row.suffix,until:row.until,created:row.created});
+    return reply({issued,items:items.sort((a,b)=>b.created-a.created),now});
+  }
   async fetch(request){
     const path=new URL(request.url).pathname;
+    if(path.startsWith('/api/tools/friend-codes/'))return this.manageCodes(request);
     if(path.startsWith('/api/tools/feedback/'))return new ToolFeedback({storage:this.ctx.storage,env:this.env}).handle(request);
     if(path==='/api/tools/bridge'){
       const protocols=(request.headers.get('Sec-WebSocket-Protocol')||'').split(',').map(x=>x.trim());
@@ -70,10 +124,11 @@ export class DownloadBridge{
       try{
         if(!['GET','HEAD'].includes(request.method))return reply({message:'下载任务无效。'},405);
         const url=new URL(request.url),grant=await readDownloadTask(this.ctx.storage,url.searchParams.get('task'));
-        if(!grant||grant.kind!=='friend')return reply({message:'下载任务已过期，请重新生成。'},410);
+        if(!grant||grant.kind!=='friend'||(grant.codeId&&!await this.activeCode(grant.codeId)))return reply({message:'下载任务已过期，请重新生成。'},410);
         const file=safePath(url.searchParams.get('path'));
         if(grant.file?file!==grant.root:(file===grant.root||(grant.root!=='/'&&!file.startsWith(grant.root+'/'))))return reply({message:'文件不属于此下载任务。'},403);
         const data=await this.agent({action:'link',path:file});
+        if(grant.codeId&&!await this.activeCode(grant.codeId))return reply({message:'朋友访问码已失效。'},410);
         return new Response(null,{status:302,headers:{Location:safeDownload(data.url),'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
       }catch{return reply({message:'暂时无法取得文件地址，请重新生成下载任务。'},502);}
     }
@@ -90,10 +145,15 @@ export class DownloadBridge{
     if(request.method!=='POST')return reply({message:'请使用 POST。'},405);
     if(request.headers.get('Origin')!==new URL(request.url).origin)return reply({message:'来源验证失败。'},403);
     const ip=request.headers.get('CF-Connecting-IP')||'local';
-    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(ip));
-    const bucket='rate:'+Array.from(new Uint8Array(digest)).map(x=>x.toString(16).padStart(2,'0')).join('');
+    const bucket='rate:'+await digestKey(ip);
     if(!await this.allow(bucket,180))return reply({message:'请求较多，请稍后再试。'},429);
-    const friend=await equalSecret(request.headers.get('X-Download-Code'),this.env.DOWNLOAD_ACCESS_CODE),payments=this.payments();
+    const supplied=request.headers.get('X-Download-Code')||'';
+    const permanent=await equalSecret(supplied,this.env.DOWNLOAD_ACCESS_CODE);
+    const code=supplied.toUpperCase();
+    const codeId=!permanent&&/^[A-Z2-9]{4}(?:-[A-Z2-9]{4}){3}$/.test(code)?await digestKey(code):null;
+    const temporary=codeId?await this.activeCode(codeId):null;
+    const friend=permanent||!!temporary,payments=this.payments();
+    if(supplied&&!friend)return reply({message:'访问码不正确、已过期或已撤销。'},401);
     if(!friend){
       if(!payments.cfg.configured)return reply({message:'访问码不正确。'},401);
       try{await payments.buyer(request);}catch{return reply({message:'请先输入访问码或开启按次下载。'},401);}
@@ -114,7 +174,8 @@ export class DownloadBridge{
     if(!this.agentOnline())return reply({message:'下载服务暂未连接，请稍后再试。'},503);
     if(path.endsWith('/task')){
       if(!friend)return reply({message:'请使用已购订单生成下载任务。'},403);
-      const task=await issueDownloadTask(this.ctx.storage,{kind:'friend',root:body.path,file:body.kind==='file'},Date.now()+3600000);
+      const until=Math.min(Date.now()+3600000,temporary?.until??Infinity);
+      const task=await issueDownloadTask(this.ctx.storage,{kind:'friend',root:body.path,file:body.kind==='file',...(temporary?{codeId}:{})},until);
       return reply({...task,path:body.path,kind:body.kind==='file'?'file':'share',endpoint:'/api/tools/downloads/file'});
     }
     const action=path.endsWith('/import')?'import':path.endsWith('/list')?'list':'link';
@@ -125,6 +186,7 @@ export class DownloadBridge{
     }
     try{
       const data=await this.agent(action==='import'?{action,link:body.link,code:body.code}:{action,path:body.path,page:body.page||1});
+      if(temporary&&!await this.activeCode(codeId))return reply({message:'朋友访问码已失效。'},401);
       if(action==='link')data.url=safeDownload(data.url);
       if(action==='import'&&(!safePath(data.path).startsWith('/链接导入/share-')||!/^\/链接导入\/share-[a-f0-9]{12}$/.test(data.path)))throw Error('Invalid import result');
       if(action==='import'&&!friend)await payments.rememberImport(request,data.path);

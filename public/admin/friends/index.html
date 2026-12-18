@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+  <title>朋友访问码 · 工具管理</title>
+  <link rel="stylesheet" href="/admin/status.css"><link rel="stylesheet" href="./friends.css">
+  <script type="module" src="./friends.js"></script>
+</head>
+<body><main>
+  <nav><a href="/admin/">← 运行观测台</a><button type="button" id="logout" hidden>退出管理</button></nav>
+  <p class="eyebrow">DOWNLOADS / FRIEND ACCESS</p>
+  <h1>朋友访问码</h1>
+  <p class="subtitle">持码人可免费解析链接、浏览共享目录并下载文件。只发给信任的人。</p>
+  <form id="manage" method="post">
+    <label id="password-field">管理密码<input id="password" type="password" autocomplete="current-password" required placeholder="输入访问码管理密码"></label>
+    <div class="fields">
+      <label>有效时长<select id="duration"><option value="1">1 小时</option><option value="3" selected>3 小时</option><option value="6">6 小时</option><option value="12">12 小时</option><option value="24">24 小时</option><option value="custom">自定义时长</option></select></label>
+      <label hidden id="hours-field">小时数<input type="number" id="hours" min="1" max="168" step="1" value="2" disabled required></label>
+      <label>备注（选填）<input id="label" maxlength="32" placeholder="例如：小张"></label>
+    </div>
+    <p class="note">从生成时开始计时，最多 168 小时。有效期内可多次使用。</p>
+    <div class="actions"><button type="submit" class="primary" id="generate">生成访问码</button><button id="list" type="button">查看有效码</button></div>
+  </form>
+  <p id="notice" role="status" aria-live="polite"></p>
+  <section id="issued" hidden>
+    <h2>本次生成 <small id="expiration"></small></h2>
+    <output id="code"></output>
+    <div class="actions"><button type="button" id="copy" class="primary">复制访问码</button><button type="button" id="share">复制分享文案</button></div>
+    <p class="note">完整访问码仅在此处显示。生成下一枚、退出或刷新前，请先复制。</p>
+  </section>
+  <section id="active" hidden><h2>有效访问码 <span id="count"></span></h2><p class="note">仅显示尾号和北京时间。撤销后，关联任务也不能再获取新下载地址。</p><ul id="rows"></ul></section>
+  <p class="note">密码仅在当前页面内存中保留，10 分钟无管理操作后自动退出。</p>
+</main></body></html>
