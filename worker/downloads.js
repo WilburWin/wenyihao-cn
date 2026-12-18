@@ -75,7 +75,7 @@ export class DownloadBridge{
     const url=new URL(request.url);
     if(request.headers.get('Origin')!==url.origin||(this.env.GAME_SITE_ORIGIN&&url.origin!==this.env.GAME_SITE_ORIGIN))return reply({message:'来源验证失败。'},403);
     const secret=this.env.TOOLS_FRIEND_ADMIN_PASSWORD;
-    if(!secret||secret.length<16||[this.env.DOWNLOAD_ACCESS_CODE,this.env.DOWNLOAD_BRIDGE_KEY,this.env.TOOLS_FEEDBACK_ADMIN_KEY,this.env.TOOLS_PAYMENT_ADMIN_KEY].includes(secret))return reply({message:'尚未配置独立的访问码管理密码。'},503);
+    if(!secret||[this.env.DOWNLOAD_ACCESS_CODE,this.env.DOWNLOAD_BRIDGE_KEY,this.env.TOOLS_FEEDBACK_ADMIN_KEY,this.env.TOOLS_PAYMENT_ADMIN_KEY].includes(secret))return reply({message:'尚未配置独立的访问码管理密码。'},503);
     const ip=await digestKey(request.headers.get('CF-Connecting-IP')||'local');
     const denied=await this.ctx.storage.get('friend-denied:'+ip);
     if(denied?.count>=8&&denied.until>Date.now())return reply({message:'尝试次数过多，请稍后再试。'},429);
