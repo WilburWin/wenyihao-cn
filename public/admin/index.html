@@ -1,29 +1,130 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#e8eef1"><title>运行观测台</title>
-  <link rel="stylesheet" href="/admin/status.css"><script type="module" src="/admin/status.js"></script>
-</head>
+<!DOCTYPE html><html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>运行观测台 · WenYiHao</title>
+<link rel="stylesheet" href="/admin/status.css?v=moon1">
+<script type="module" src="/admin/status.js?v=moon1"></script></head>
 <body>
-<main>
-  <header><div><p class="eyebrow">SYSTEM OBSERVATORY</p><h1>运行观测台</h1><p class="subtitle">一台服务器，此刻的状态。</p><a id="manage-friends" href="/admin/friends/" hidden>管理朋友访问码 →</a></div><div class="live-state"><span class="lamp" id="lamp"></span><span id="state">正在读取</span><small id="updated">等待首次采样</small></div></header>
-  <section class="budget" aria-labelledby="traffic-title">
-    <div class="budget-heading"><h2 id="traffic-title">本月出站流量 <small>MONTHLY EGRESS</small></h2><span id="month">—</span></div>
-    <div class="budget-reading"><strong id="used">—</strong><span>/ <b id="limit">3 GB</b></span><p>剩余 <b id="remaining">—</b><small id="budget-state">数据尚未接入</small></p></div>
-    <div class="scale" role="meter" aria-label="本月流量使用比例" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="budget-meter"><div id="fill"></div><i></i></div><div class="scale-labels"><span>0</span><span>80% · 预警</span><span>100% · 保护</span></div>
-    <div class="traffic-details"><p>今日出站<strong id="daily">—</strong></p><p>当前出站<strong id="rate">—</strong></p><p>统计起始<strong id="coverage">—</strong></p></div>
-    <p class="footnote">网卡出站统计，可能包含不计费的内网通信；与云账单存在差异。不含 Cloudflare 音乐流量。</p>
+<header>
+<div class="wrap head">
+<a class="brand" href="#overview"><svg viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="logo" x2=".9" y2="1"><stop stop-color="#508aff"/><stop offset="1" stop-color="#1444b5"/></linearGradient></defs><rect width="40" height="40" rx="12" fill="url(#logo)"/><circle cx="28" cy="11" r="3.1" fill="#deeeff"/><path d="M4 28 15 11 24 25 30 17 37 28Z" fill="#a4cdfd"/><path d="M5 28 15 18 19 24 22 20 31 30Q16 26 5 28" fill="white"/></svg>WenYiHao</a>
+<nav>
+<a href="#overview" data-icon="grid">运行概览</a>
+<a href="#visits" data-icon="map">访问足迹</a>
+<a hidden data-private id="manage-friends" href="#friends" data-icon="key">朋友访问码</a>
+<a hidden data-private href="#feedback" data-icon="chat">工具反馈</a>
+</nav>
+<div class="actions" hidden data-private>
+<button class="primary" id="new-code" data-icon="plus">生成访问码</button></div></div>
+</header>
+<main class="wrap">
+<div id="overview" class="page">
+<section class="hero">
+<div id="stars"></div>
+<div class="hero-inner">
+<div class="domain">WENYIHAO.CN</div>
+<div class="title">
+<h1>运行观测台</h1><span class="status warn"><i></i><span id="state" role="status">正在读取</span></span></div>
+<div class="meta"><span data-icon="clock"><span id="uptime">—</span></span><span id="stamp" title="北京时间"></span>
+<button id="refresh" title="刷新数据" aria-label="刷新数据" data-icon="refresh"></button></div></div>
+</section>
+<p id="alert" hidden role="status"></p>
+<div class="stats" id="stats"></div>
+<div class="graphs">
+<section class="card trends">
+<div class="row">
+<h2>出站速率 <small id="unit"></small></h2>
+<div class="switch" id="ranges">
+<button data-min="15">15 分钟</button>
+<button data-min="30">30 分钟</button>
+<button data-min="60" class="selected">1 小时</button></div></div>
+<div class="chart-meta"><span><i></i>当前 <b id="instant"></b></span><span>峰值 <b id="peak"></b></span><span>平均 <b id="avg"></b></span></div>
+<div class="plot" id="plot" tabindex="0" role="img" aria-label="出站速率曲线，使用左右方向键查看采样值"></div>
+</section>
+<section class="card quota">
+<div class="row">
+<h2>本月出站流量</h2><span id="month"></span></div>
+<div class="meter">
+<div class="dial"><svg viewBox="0 0 150 150"><circle cx="75" cy="75" r="62" fill="none" stroke="#ebf0f9" stroke-width="13"/><circle cx="75" cy="75" r="62" fill="none" stroke="#3877ee" stroke-width="13" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" id="arc" transform="rotate(-90 75 75)"/></svg>
+<div><strong>—</strong>已使用</div></div>
+<div class="legend">
+<div><i></i>已用<b>—</b></div>
+<div><i></i>剩余<b>—</b></div>
+<div><i></i>额度<b>—</b></div></div></div>
+<div class="quota-foot"><span>今日出站 <b>—</b></span><span title="使用量达到 100% 时启动保护">80% 预警</span></div>
+</section></div>
+<section class="card visitors">
+<div class="row">
+<h2>访问足迹 <small>近 24 小时</small></h2>
+<a href="#visits" data-icon="arrow">查看记录</a></div>
+<div id="recent"></div>
+</section></div>
+<section class="page card sub" id="visits" hidden>
+<h2>访问足迹</h2><p id="total"></p><p>近 24 小时 · 按脱敏网络地址和出口城市汇总，同一网络和城市每分钟最多记录一次，不代表独立访客人数。展示最近的 40 条记录。</p><input type="search" id="search" placeholder="搜索城市或脱敏地址" aria-label="搜索访问记录">
+<div id="all"></div>
+</section>
+<section class="page card sub" id="friends" hidden>
+<div id="friend-home">
+<div id="manager">
+<div class="row">
+<h2 id="friend-title">朋友访问码</h2>
+<div class="buttons">
+<button type="button" id="logout" hidden>退出管理</button>
+<button type="button" id="dismiss" aria-label="关闭" class="close" data-icon="close" hidden></button></div></div>
+  <p class="subtitle">持码人可免费解析链接、浏览共享目录并下载文件。只发给信任的人。</p>
+  <form id="manage" method="post">
+    <label id="password-field">管理密码<input id="password" type="password" autocomplete="current-password" required placeholder="输入访问码管理密码"></label>
+    <div class="fields">
+      <label>有效时长<select id="duration"><option value="1">1 小时</option><option value="3" selected>3 小时</option><option value="6">6 小时</option><option value="12">12 小时</option><option value="24">24 小时</option><option value="custom">自定义时长</option></select></label>
+<div id="presets" class="switch" role="group" aria-label="有效时长"></div>
+      <label hidden id="hours-field">小时数<input type="number" id="hours" min="1" max="168" step="1" value="2" disabled required></label>
+      <label>备注（选填）<input id="label" maxlength="32" placeholder="例如：小张"></label>
+    </div>
+    <p class="note">从生成时开始计时，最多 168 小时。有效期内可多次使用。</p>
+    <div class="buttons">
+<button type="submit" class="primary" id="generate">生成访问码</button>
+<button id="list" type="button">查看有效码</button></div>
+  </form>
+  <p id="notice" role="status" aria-live="polite"></p>
+  <section id="issued" hidden>
+    <h2>本次生成 <small id="expiration"></small></h2>
+    <output id="code"></output>
+    <div class="buttons">
+<button type="button" id="copy" class="primary">复制访问码</button>
+<button type="button" id="share">复制分享文案</button></div>
+    <p class="note">完整访问码仅在此处显示。生成下一枚、退出或刷新前，请先复制。</p>
   </section>
-  <section class="instruments" aria-label="服务器资源">
-    <article><h2>处理器 <small>CPU</small></h2><strong id="cpu">—</strong><div class="bar"><i id="cpu-bar"></i></div><span>当前使用率</span></article>
-    <article><h2>内存 <small>MEMORY</small></h2><strong id="memory">—</strong><div class="bar"><i id="memory-bar"></i></div><span id="memory-detail">等待采样</span></article>
-    <article><h2>磁盘 <small>STORAGE</small></h2><strong id="disk">—</strong><div class="bar"><i id="disk-bar"></i></div><span id="disk-detail">等待采样</span></article>
-    <article><h2>持续运行 <small>UPTIME</small></h2><strong id="uptime">—</strong><div class="uptime-line"></div><span>本次启动以来</span></article>
-  </section>
-  <section class="signals"><div><h2>近一小时 <small>OUTGOING TRAFFIC</small></h2><p>一分钟一个采样点 · 出站速度</p></div><svg viewBox="0 0 900 130" preserveAspectRatio="none" role="img" aria-label="最近一小时出站速度曲线"><path class="grid" d="M0 20H900M0 65H900M0 110H900"/><polyline id="traffic-line" points=""/></svg><p id="chart-empty" class="footnote">等待采样记录</p></section>
-  <section class="lower"><article class="service"><h2>游戏服务 <small>REALTIME</small></h2><p class="service-status" id="game-state">等待采样</p><div><p>当前连接<strong id="connections">—</strong></p><p>内存房间<strong id="rooms">—</strong></p></div><p class="footnote">房间数包含空闲与探测房间，不等于正在对局数。</p></article><article class="visitors"><div class="visitor-heading"><h2>访问足迹 <small>LAST 24 HOURS</small></h2><span id="visit-count">—</span></div><p class="footnote">脱敏网络地址与出口城市。同一网络同一城市每分钟最多记录一次，不等于独立人数；城市可能不准确。</p><table><thead><tr><th>网络地址</th><th>城市 / 地区</th><th>记录次数</th></tr></thead><tbody id="visitor-rows"><tr><td colspan="3">暂无记录</td></tr></tbody></table></article></section>
-  <footer><p><a href="https://wenyihao.cn/">返回主页</a> · <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">陕ICP备2026032961号</a></p><p id="refresh">页面每 60 秒更新，离开标签页时暂停。</p></footer>
+  <section id="active" hidden>
+<h2>有效访问码 <span id="count"></span></h2><p class="note">仅显示尾号和北京时间。撤销后，关联任务也不能再获取新下载地址。</p><ul id="rows"></ul>
+</section>
+  <p class="note">密码仅在当前页面内存中保留，10 分钟无管理操作后自动退出。</p>
+</div></div>
+</section>
+<section class="page card sub" id="feedback" hidden>
+<h2>工具反馈</h2><p>私密反馈 · 仅限站长查看</p>
+<form method="post" id="feedback-admin-login" class="feedback-form">
+<label for="feedback-admin-key">管理密钥<input id="feedback-admin-key" type="password" required autocomplete="off" placeholder="输入反馈管理密钥"></label>
+<label for="feedback-admin-file">或选择本机管理配置<input id="feedback-admin-file" type="file" accept=".json,application/json"></label><p>密钥仅保存在当前页面内存中，退出或刷新后需要重新登录。</p>
+<button class="primary-button" type="submit">查看反馈</button></form>
+  <section id="feedback-admin-content" hidden>
+<div class="feedback-admin-actions">
+<button id="feedback-admin-refresh" class="secondary-button" type="button">刷新列表</button>
+<button id="feedback-admin-logout" class="secondary-button" type="button">退出管理</button><span id="feedback-admin-count"></span></div>
+<div id="feedback-admin-list"></div><p id="feedback-admin-empty" hidden>暂无反馈。</p>
+<div class="file-pages">
+<button id="feedback-admin-prev" class="secondary-button" type="button">上一页</button><span id="feedback-admin-page"></span>
+<button id="feedback-admin-next" class="secondary-button" type="button">下一页</button></div>
+</section>
+  <p id="feedback-admin-status" role="status" aria-live="polite"></p>
+</section>
+<footer>
+<div>
+<a href="https://wenyihao.cn/">返回主页</a> · <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">陕ICP备2026032961号</a></div>
+<label><input type="checkbox" checked id="auto">每 60 秒刷新</label></footer>
+<details><summary>统计说明</summary><p id="coverage"></p>网卡出站统计可能包含内网通信，不含 Cloudflare 音乐流量，与账单可能有差异。额度到达 100% 时触发保护。房间数包含空闲与探测房间，不等于对局数。</details>
 </main>
-</body></html>
+<dialog id="issue" aria-labelledby="friend-title"></dialog>
+</body>
+</html>

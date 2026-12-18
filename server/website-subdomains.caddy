@@ -5,7 +5,7 @@ status.wenyihao.cn {
 		X-Content-Type-Options nosniff
 		Referrer-Policy no-referrer
 		X-Robots-Tag "noindex, nofollow"
-		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
 	}
 	encode gzip
 	@page {
@@ -18,7 +18,7 @@ status.wenyihao.cn {
 	}
 	@assets {
 		method GET HEAD
-		path /admin/status.js /admin/status.css
+		path /admin/status.js /admin/status.css /admin/moon.webp
 	}
 	handle @assets {
 		file_server

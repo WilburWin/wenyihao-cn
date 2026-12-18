@@ -43,3 +43,13 @@ test('visit collection stores only masked network and city, coalesces repeated o
   rows.get('visitors').buckets[0].at=Date.now()-25*3600000;
   assert.equal((await (await status.fetch(new Request('https://status/summary'))).json()).visitors.rows.length,0);
 });
+test('history exposes only aggregate resource samples and keeps the latest 60',async()=>{
+  const {status,rows}=fixture();
+  for(let i=0;i<62;i++){
+    const body={updatedAt:new Date(1700000000000+i*60000).toISOString(),cpuPercent:i,memoryUsed:5,memoryTotal:20,diskUsed:12,diskTotal:20,game:{online:i!==61,connections:3,players:['private']},traffic:{outBytesPerSecond:751}};
+    await status.fetch(new Request('https://status/snapshot',{method:'POST',body:JSON.stringify(body)}));
+  }
+  const history=rows.get('history');assert.equal(history.length,60);
+  assert.deepEqual(history[0],{at:new Date(1700000120000).toISOString(),cpu:2,memory:25,disk:60,connections:3,out:751});
+  assert.equal(history.at(-1).connections,null);
+});

@@ -2,8 +2,8 @@ const $=id=>document.getElementById(id);
 const date=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
 let password='',issued=null,items=[],offset=0,timeout,request=null;
 function notice(text,error=false){$('notice').textContent=text;$('notice').classList.toggle('error',error);}
-function setBusy(busy){for(const button of document.querySelectorAll('button:not(#logout)'))button.disabled=busy;}
-function syncHours(){const custom=$('duration').value==='custom';$('hours-field').hidden=$('hours').disabled=!custom;}
+function setBusy(busy){for(const button of $('manager').querySelectorAll('button:not(#logout):not(#dismiss)'))button.disabled=busy;}
+function syncHours(){for(const b of $('presets').children)b.setAttribute('aria-pressed',String(b.value===$('duration').value));const custom=$('duration').value==='custom';$('hours-field').hidden=$('hours').disabled=!custom;}
 function render(){
   const now=Date.now()+offset;
   items=items.filter(row=>row.until>now);
@@ -54,6 +54,14 @@ async function copy(share){
   try{await navigator.clipboard.writeText(text);notice(share?'分享文案已复制。':'访问码已复制。');}
   catch{notice('浏览器未允许复制，请选中访问码手动复制。',true);}
 }
+for(const option of $('duration').options){
+  const button=document.createElement('button');button.type='button';button.value=option.value;
+  button.textContent=option.value==='custom'?'自定义':option.text;
+  button.onclick=()=>{$('duration').value=option.value;syncHours();if(option.value==='custom')$('hours').focus();};
+  $('presets').append(button);
+}
+$('duration').parentElement.hidden=true;
+$('presets').insertAdjacentText('beforebegin','有效时长');
 $('duration').onchange=syncHours;
 $('manage').onsubmit=event=>{event.preventDefault();manage('create',{hours:Number($('duration').value==='custom'?$('hours').value:$('duration').value),label:$('label').value.trim()});};
 $('list').onclick=()=>manage('list');$('logout').onclick=logout;

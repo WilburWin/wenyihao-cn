@@ -75,7 +75,10 @@ export class ServerStatus{
         const previous=await tx.get('snapshot');
         if(!previous||Date.parse(value.updatedAt)>Date.parse(previous.updatedAt)){
           const history=await tx.get('history')||[];
-          history.push({at:value.updatedAt,cpu:value.cpuPercent,out:value.traffic.outBytesPerSecond});
+          const usage=(used,total)=>used!==null&&total>0?Math.min(100,100*used/total):null;
+          history.push({at:value.updatedAt,cpu:value.cpuPercent,out:value.traffic.outBytesPerSecond,
+            memory:usage(value.memoryUsed,value.memoryTotal),disk:usage(value.diskUsed,value.diskTotal),
+            connections:value.game.online?value.game.connections:null});
           await tx.put({snapshot:value,history:history.slice(-60)});
         }
       });
