@@ -46,16 +46,25 @@ async function login(env, storage, code) {
     js_code: code,
     grant_type: 'authorization_code',
   });
-  const res = await fetch('https://api.weixin.qq.com/sns/jscode2session?' + query, {
-    redirect: 'error',
-    signal: AbortSignal.timeout(10000),
-  });
-  const data = await res.json();
-  check(
-    res.ok && !data.errcode && typeof data.openid === 'string' && data.openid,
-    '微信登录失败，请重试。',
-    401,
-  );
+  // workerd only supports manual/follow. Never forward login credentials to a redirect target.
+  let res;
+  try {
+    res = await fetch('https://api.weixin.qq.com/sns/jscode2session?' + query, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    check(false, '微信登录服务连接失败，请稍后重试。', 502);
+  }
+  check(res.ok, '微信登录服务响应异常，请稍后重试。', 502);
+  const data = await res.json().catch(() => null);
+  check(data && typeof data === 'object' && !Array.isArray(data), '微信登录服务返回格式异常。', 502);
+  if (data.errcode) {
+    const code = Number(data.errcode);
+    const suffix = Number.isSafeInteger(code) ? `（微信错误码 ${code}）` : '';
+    check(false, '微信登录未通过，请重新登录。' + suffix, 401);
+  }
+  check(typeof data.openid === 'string' && data.openid, '微信登录未返回用户标识，请重新登录。', 502);
   const owner = await hash(env.WX_MINI_APP_ID + ':' + data.openid),
     token = random() + random(),
     until = Date.now() + 7 * day;

@@ -200,3 +200,28 @@ test('mini: import explains unsupported shares, incorrect extraction codes and o
   };
   assert.match((await run('import', { link, code: '' }, 503)).message, /未连接/);
 });
+
+test('mini: workerd-compatible login does not follow redirects or leak upstream details', async (t) => {
+  const { run, bridge } = setup();
+  bridge.env.WX_MINI_APP_ID = 'fixture';
+  bridge.env.WX_MINI_APP_SECRET = 'fixture-secret';
+  let response;
+  const modes = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    modes.push(options.redirect);
+    if (response instanceof Error) throw response;
+    return response;
+  });
+  const login = (status) => run('login', { code: 'fixture-code' }, status);
+  response = Response.redirect('https://example.invalid/', 302);
+  assert.match((await login(502)).message, /登录服务响应异常/);
+  response = new Response('<html>offline</html>');
+  assert.match((await login(502)).message, /返回格式异常/);
+  response = new Error('fixture-secret');
+  assert.match((await login(502)).message, /连接失败/);
+  response = Response.json({ errcode: 40029, errmsg: 'fixture-secret' });
+  const denied = await login(401);
+  assert.match(denied.message, /40029/);
+  assert.doesNotMatch(JSON.stringify(denied), /fixture-secret/);
+  assert.deepEqual(modes, Array(4).fill('manual'));
+});
