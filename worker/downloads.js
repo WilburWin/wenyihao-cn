@@ -1,4 +1,5 @@
 // Metadata-only bridge. This service must never fetch or relay file contents.
+import {miniRequest} from './mini-tools.js';
 import {ToolPayments} from './tool-payments.js';
 import {issueDownloadTask,readDownloadTask} from './download-tasks.js';
 import {ToolFeedback} from './tool-feedback.js';
@@ -55,6 +56,11 @@ export class DownloadBridge{
     if(typeof WebSocketRequestResponsePair!=='undefined')ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping','pong'));
   }
   payments(){return new ToolPayments({storage:this.ctx.storage,env:this.env,callAgent:message=>this.agent(message),safePath,safeDownload});}
+  importFailure(error){
+    if(error.message==='Agent offline')return {status:503,message:'下载服务暂未连接，请稍后再试。'};
+    if(error.message==='Agent timeout')return {status:504,message:'网盘服务响应超时，请稍后重试。'};
+    if(Object.hasOwn(IMPORT_ERRORS,error.code))return {status:['IMPORT_PENDING','IMPORT_BUSY'].includes(error.code)?409:502,code:error.code,message:IMPORT_ERRORS[error.code]};
+  }
   agentOnline(){return this.ctx.getWebSockets().some(w=>w.readyState===1);}
   agent(message){
     const ws=this.ctx.getWebSockets().find(w=>w.readyState===1);
@@ -111,6 +117,7 @@ export class DownloadBridge{
   }
   async fetch(request){
     const path=new URL(request.url).pathname;
+    if(path.startsWith('/api/tools/mini/'))return miniRequest(this,request);
     if(path.startsWith('/api/tools/friend-codes/'))return this.manageCodes(request);
     if(path.startsWith('/api/tools/feedback/'))return new ToolFeedback({storage:this.ctx.storage,env:this.env}).handle(request);
     if(path==='/api/tools/bridge'){
@@ -124,8 +131,9 @@ export class DownloadBridge{
       try{
         if(!['GET','HEAD'].includes(request.method))return reply({message:'下载任务无效。'},405);
         const url=new URL(request.url),grant=await readDownloadTask(this.ctx.storage,url.searchParams.get('task'));
-        if(!grant||grant.kind!=='friend'||(grant.codeId&&!await this.activeCode(grant.codeId)))return reply({message:'下载任务已过期，请重新生成。'},410);
+        if(!grant||grant.kind!=='friend'||(grant.permanent&&grant.permanent!==await digestKey(this.env.DOWNLOAD_ACCESS_CODE||''))||(grant.codeId&&!await this.activeCode(grant.codeId)))return reply({message:'下载任务已过期，请重新生成。'},410);
         const file=safePath(url.searchParams.get('path'));
+        if(grant.paths&&!grant.paths.includes(file))return reply({message:'文件不在本次同步范围内。'},403);
         if(grant.file?file!==grant.root:(file===grant.root||(grant.root!=='/'&&!file.startsWith(grant.root+'/'))))return reply({message:'文件不属于此下载任务。'},403);
         const data=await this.agent({action:'link',path:file});
         if(grant.codeId&&!await this.activeCode(grant.codeId))return reply({message:'朋友访问码已失效。'},410);
@@ -191,7 +199,7 @@ export class DownloadBridge{
       if(action==='import'&&(!safePath(data.path).startsWith('/链接导入/share-')||!/^\/链接导入\/share-[a-f0-9]{12}$/.test(data.path)))throw Error('Invalid import result');
       if(action==='import'&&!friend)await payments.rememberImport(request,data.path);
       return reply(data);
-    }catch(error){return reply({message:IMPORT_ERRORS[error.code]||'网盘服务暂时无法完成请求，请稍后重试。',...(IMPORT_ERRORS[error.code]?{code:error.code}:{})},error.code==='IMPORT_PENDING'||error.code==='IMPORT_BUSY'?409:502);}
+    }catch(error){const {status,...body}=this.importFailure(error)||{status:502,message:'网盘服务暂时无法完成请求，请稍后重试。'};return reply(body,status);}
   }
   async allow(key,limit){
     const now=Date.now(),window=key==='global'?86400000:3600000;

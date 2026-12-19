@@ -113,3 +113,7 @@ a{text-decoration:none}a:hover{text-decoration:underline;text-underline-offset:4
 
 #friend-checkout>.primary-button{margin-top:24px}.folder-toolbar #folder-path{min-width:0;flex:1}
 .skip-link:not(:focus){clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+
+#mini-sync{width:min(400px,92vw);padding:26px;border:1px solid var(--line);border-radius:18px;color:var(--ink);text-align:center}
+#mini-sync::backdrop{background:#102c2370}#mini-sync form{float:right}#mini-sync p{font-size:14px;line-height:1.7;overflow-wrap:anywhere;margin:14px auto}#mini-sync img{image-rendering:pixelated}#mini-message{font-weight:600;color:var(--accent)}
+@media(max-width:700px){#mini-pair{display:none}}

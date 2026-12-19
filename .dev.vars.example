@@ -1,3 +1,7 @@
 # Run: node scripts/music-session-key.mjs --local
 # Production: node scripts/music-session-key.mjs | npx wrangler secret put MUSIC_SESSION_KEY
 # Never commit .dev.vars or real encryption keys.
+
+# WeChat mini program: use Worker secrets for production, never ship AppSecret to the client.
+WX_MINI_APP_ID=""
+WX_MINI_APP_SECRET=""

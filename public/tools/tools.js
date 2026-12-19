@@ -70,3 +70,5 @@ $('copy-share').addEventListener('click',async()=>{
   try{await copy(current.shareText);$('copy-status').textContent='已复制链接'+(current.code?'和提取码':'')+'。';}
   catch{$('copy-status').textContent='复制失败，请选中上方地址后手动复制。';}
 });
+
+import './mini-sync.js';

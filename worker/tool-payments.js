@@ -306,6 +306,7 @@ export class ToolPayments{
         const order=await this.storage.get('order:'+grant.order);
         if(!order||order.buyer!==grant.buyer||!['paid','fulfilled'].includes(order.status)||order.refund||order.paidAt+DAY<=this.now())throw failure('原订单当前不可下载。',403);
         const path=this.safePath(url.searchParams.get('path'));
+        if(grant.paths&&!grant.paths.includes(path))throw failure('文件不在本次同步范围内。',403);
         if(bundle(order)?!path.startsWith(order.path+'/'):path!==order.path)throw failure('文件不属于此下载任务。',403);
         if(order.kind==='selection'&&!isSelected(order.rules,path))throw failure('文件未包含在此订单中。',403);
         const data=await this.callAgent(bundle(order)?{action:'bundle-link',path:order.path,snapshot:order.snapshot,filePath:path}:{action:'link',path});

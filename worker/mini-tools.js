@@ -1,0 +1,467 @@
+import qrcode from 'qrcode-generator';
+import { issueDownloadTask } from './download-tasks.js';
+import { filePackage, sharePrice } from './tool-packages.js';
+
+const prefix = '/api/tools/mini/',
+  day = 86400000;
+const hash = async (s) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))), (n) =>
+    n.toString(16).padStart(2, '0'),
+  ).join('');
+const random = () => crypto.randomUUID().replaceAll('-', '');
+const valid = (s) => typeof s === 'string' && /^[a-f0-9]{32}$/.test(s);
+const check = (ok, message = '请求参数无效。', status = 400) => {
+  if (!ok) throw Object.assign(Error(message), { status });
+};
+const json = (data, status = 200) =>
+  Response.json(
+    { ...data, now: Date.now() },
+    { status, headers: { 'Cache-Control': 'private, no-store' } },
+  );
+const fresh = (row) => row && row.until > Date.now();
+const maxPages = 500;
+async function readBody(request) {
+  check(request.headers.get('Content-Type')?.split(';')[0].trim() === 'application/json');
+  let text = '',
+    length = 0;
+  const decoder = new TextDecoder();
+  for await (const chunk of request.body || []) {
+    length += chunk.length;
+    check(length <= 48000, '请分批选择文件。', 413);
+    text += decoder.decode(chunk, { stream: true });
+  }
+  let body;
+  try {
+    body = JSON.parse(text + decoder.decode());
+  } catch {}
+  check(body && typeof body === 'object' && !Array.isArray(body));
+  return body;
+}
+async function login(env, storage, code) {
+  check(env.WX_MINI_APP_ID && env.WX_MINI_APP_SECRET, '请先在 Worker 配置微信小程序登录。', 503);
+  check(typeof code === 'string' && code.length > 0 && code.length <= 256);
+  const query = new URLSearchParams({
+    appid: env.WX_MINI_APP_ID,
+    secret: env.WX_MINI_APP_SECRET,
+    js_code: code,
+    grant_type: 'authorization_code',
+  });
+  const res = await fetch('https://api.weixin.qq.com/sns/jscode2session?' + query, {
+    redirect: 'error',
+    signal: AbortSignal.timeout(10000),
+  });
+  const data = await res.json();
+  check(
+    res.ok && !data.errcode && typeof data.openid === 'string' && data.openid,
+    '微信登录失败，请重试。',
+    401,
+  );
+  const owner = await hash(env.WX_MINI_APP_ID + ':' + data.openid),
+    token = random() + random(),
+    until = Date.now() + 7 * day;
+  await storage.put('mini:session:' + (await hash(token)), { owner, until });
+  return { token, until };
+}
+async function desktop(storage, action, body) {
+  if (action === 'pair') {
+    const code = random(),
+      secret = random(),
+      until = Date.now() + 120000;
+    const qr = qrcode(0, 'M');
+    qr.addData('WYH-SYNC:' + code);
+    qr.make();
+    await storage.put('mini:pair:' + code, { secret: await hash(secret), until });
+    return { code, secret, until, image: qr.createDataURL(6, 24) };
+  }
+  check(valid(body.code) && valid(body.secret));
+  const key = 'mini:pair:' + body.code,
+    secret = await hash(body.secret);
+  return storage.transaction(async (tx) => {
+    const row = await tx.get(key);
+    check(fresh(row) && row.secret === secret, '二维码已失效，请重新生成。', 410);
+    if (!row.payload) return { waiting: true };
+    await tx.delete(key);
+    return row.payload;
+  });
+}
+async function activeFriend(bridge, session) {
+  if (session.codeId) return (await bridge.activeCode(session.codeId))?.until || 0;
+  if (
+    session.permanent &&
+    bridge.env.DOWNLOAD_ACCESS_CODE &&
+    session.permanent === (await hash(bridge.env.DOWNLOAD_ACCESS_CODE))
+  )
+    return session.until;
+  return 0;
+}
+async function processMini(bridge, request) {
+  const url = new URL(request.url),
+    action = url.pathname.slice(prefix.length),
+    { env } = bridge,
+    storage = bridge.ctx.storage;
+  check(request.method === 'POST', '请使用 POST。', 405);
+  const browser = ['pair', 'poll'].includes(action),
+    origin = request.headers.get('Origin');
+  check(browser ? origin === url.origin : !origin || origin === url.origin, '来源验证失败。', 403);
+  const ip = request.headers.get('CF-Connecting-IP') || 'local';
+  const bucket =
+    action === 'poll'
+      ? 'poll'
+      : action === 'login' || action === 'pair' || action === 'verify'
+        ? 'auth'
+        : 'api';
+  check(
+    await bridge.allow(
+      'mini:rate:' + bucket + ':' + (await hash(ip)),
+      { poll: 1500, auth: 60, api: 600 }[bucket],
+    ),
+    '请求较多，请稍后再试。',
+    429,
+  );
+  const body = await readBody(request);
+  if (browser) return desktop(storage, action, body);
+  if (action === 'login') return login(env, storage, body.code);
+  const token = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('Authorization') || '')?.[1];
+  const sessionKey = 'mini:session:' + (await hash(token || '')),
+    session = token && (await storage.get(sessionKey));
+  check(fresh(session), '请重新登录微信。', 401);
+  const friendId = session.codeId || session.permanent;
+  const base = 'mini:user:' + session.owner + ':',
+    pay = bridge.payments();
+  if (action === 'logout') {
+    await storage.delete(sessionKey);
+    return {};
+  }
+  if (['verify', 'friend', 'exit'].includes(action)) {
+    if (action !== 'friend') {
+      delete session.codeId;
+      delete session.permanent;
+      delete session.suffix;
+      if (action === 'verify') {
+        const code = body.code;
+        check(typeof code === 'string' && code.length > 0 && code.length <= 256);
+        if (env.DOWNLOAD_ACCESS_CODE && (await hash(code)) === (await hash(env.DOWNLOAD_ACCESS_CODE)))
+          session.permanent = await hash(code);
+        else session.codeId = await hash(code.toUpperCase());
+        check(await activeFriend(bridge, session), '访问码无效、已撤销或已到期。', 403);
+        session.suffix = code.length >= 8 ? code.slice(-4) : '';
+      }
+      await storage.put(sessionKey, session);
+    }
+    const expiresAt = await activeFriend(bridge, session);
+    return { active: !!expiresAt, expiresAt, suffix: expiresAt ? session.suffix : '' };
+  }
+  // Only these explicit operations use existing handlers. Never pass client cookies or headers through.
+  async function internal(name, data) {
+    const buyer = await storage.get(base + 'buyer');
+    const headers = { 'Content-Type': 'application/json', Origin: url.origin, 'CF-Connecting-IP': ip };
+    if (fresh(buyer)) headers.Cookie = buyer.cookie;
+    const r = await bridge.fetch(
+      new Request(url.origin + '/api/tools/' + name, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(data),
+      }),
+    );
+    const result = await r.json();
+    check(r.ok, result.message || '服务暂不可用。', r.status === 401 ? 403 : r.status);
+    const cookie = r.headers.get('Set-Cookie')?.split(';')[0];
+    if (cookie) await storage.put(base + 'buyer', { cookie, until: Date.now() + 7 * day });
+    return result;
+  }
+  if (action === 'feedback') return internal('feedback/submit', body);
+  if (action === 'recover') return internal('payments/recover', { id: body.id });
+  if (action === 'orders') {
+    if (!fresh(await storage.get(base + 'buyer'))) return { orders: [] };
+    return internal('payments/session', { restore: true });
+  }
+  if (action === 'detail') return { order: (await internal('payments/status', { id: body.id })).order };
+  if (action === 'import') {
+    check(await bridge.allow('mini:import:' + session.owner, 30), '解析次数较多，请稍后再试。', 429);
+    const friendUntil = await activeFriend(bridge, session);
+    check(
+      typeof body.link === 'string' && /^https:\/\/pan\.baidu\.com\/s\/1[\w-]{4,100}$/.test(body.link),
+      '请使用百度网盘 /s/ 分享链接或 share/init 链接。',
+    );
+    check(
+      typeof body.code === 'string' && /^(?:[A-Za-z0-9]{4})?$/.test(body.code),
+      '提取码应为四位字母或数字。',
+    );
+    let path;
+    if (friendUntil) {
+      check(await bridge.allow('global', 2000), '今日服务额度已用完。', 429);
+      ({ path } = await bridge.agent({ action: 'import', link: body.link, code: body.code }));
+    } else {
+      check(pay.cfg.enabled, '新订单暂未开放，请使用朋友码或恢复已购订单。', 403);
+      await internal('payments/session', {});
+      ({ path } = await internal('downloads/import', { link: body.link, code: body.code }));
+    }
+    check(/^\/链接导入\/share-[a-f0-9]{12}$/.test(path), '分享目录无效。', 502);
+    const info = await bridge.agent({ action: 'inventory', path });
+    check(
+      info.path === path &&
+        Number.isInteger(info.fileCount) &&
+        info.fileCount > 0 &&
+        info.fileCount <= 50000 &&
+        /^[a-f0-9]{64}$/.test(info.snapshot),
+      '文件清单暂不可用。',
+      502,
+    );
+    const id = random(),
+      createdAt = Date.now(),
+      title = info.firstPath?.slice(path.length + 1).split('/')[0] || info.name;
+    const row = {
+      id,
+      title,
+      createdAt,
+      path,
+      friendId: friendUntil ? friendId : null,
+      snapshot: info.snapshot,
+      fileCount: info.fileCount,
+      until: Math.min(createdAt + day, friendUntil || Infinity),
+    };
+    await storage.put(base + 'share:' + id, row);
+    return { shareId: id, title, fileCount: info.fileCount, createdAt };
+  }
+  if (action === 'recent' || action === 'tasks') {
+    const tasks = action === 'tasks',
+      rows = await storage.list({ prefix: base + (tasks ? 'task:' : 'share:') });
+    const canUseFriend = await activeFriend(bridge, session);
+    const orders =
+      tasks &&
+      Array.from(rows.values()).some((row) => row.orderId) &&
+      fresh(await storage.get(base + 'buyer'))
+        ? (await internal('payments/session', { restore: true })).orders
+        : [];
+    const list = Array.from(rows.values())
+      .filter(
+        (row) =>
+          fresh(row) &&
+          (!row.friendId || (canUseFriend && row.friendId === friendId)) &&
+          (!tasks ||
+            (row.orderId
+              ? orders.some(
+                  (o) =>
+                    o.id === row.orderId &&
+                    !o.refundPending &&
+                    o.retryUntil > Date.now() &&
+                    ['paid', 'fulfilled'].includes(o.status),
+                )
+              : canUseFriend)),
+      )
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, tasks ? 10 : 5);
+    return {
+      list: list.map(({ id, title, createdAt, fileCount, files, size, orderId, until }) => ({
+        id,
+        title,
+        createdAt,
+        fileCount,
+        ...(tasks
+          ? { shareTitle: title, orderNo: orderId, files, size, expiresAt: until, status: 'ready' }
+          : {}),
+      })),
+    };
+  }
+  let source = body;
+  if (action === 'regenerate' || action === 'sync') {
+    check(valid(body.id));
+    source = await storage.get(base + 'task:' + body.id);
+    check(fresh(source), '任务已过期，请重新选文件。', 410);
+  }
+  check(['files', 'quote', 'task', 'regenerate', 'sync'].includes(action), '未知操作。', 404);
+  const { shareId, orderId } = source;
+  if (action === 'task' || action === 'regenerate' || action === 'quote')
+    check(await bridge.allow('mini:build:' + session.owner, 80), '请稍后再生成任务。', 429);
+  let row,
+    root,
+    order,
+    friendUntil = 0;
+  if (orderId) {
+    const result = await internal('payments/session', { restore: true });
+    order = result.orders.find((o) => o.id === orderId);
+    check(
+      order &&
+        ['paid', 'fulfilled'].includes(order.status) &&
+        !order.refundPending &&
+        order.retryUntil > Date.now(),
+      '订单未授权或已失效。',
+      403,
+    );
+    root = order.path;
+  } else {
+    check(valid(shareId));
+    row = await storage.get(base + 'share:' + shareId);
+    check(fresh(row), '解析记录已过期，请重新解析。', 410);
+    root = row.path;
+    friendUntil = await activeFriend(bridge, session);
+    check(
+      (!row.friendId || (friendUntil && row.friendId === friendId)) &&
+        (!source.friendId || source.friendId === friendId),
+      '请使用原朋友访问码。',
+      403,
+    );
+    check(
+      friendUntil ||
+        (pay.cfg.enabled &&
+          (await pay.allowed(
+            new Request(url, { headers: { Cookie: (await storage.get(base + 'buyer'))?.cookie || '' } }),
+            root,
+          ))),
+      '请先验证朋友码或重新解析。',
+      403,
+    );
+  }
+  const pageOf = async (page) =>
+    order
+      ? internal('payments/files', { id: orderId, page })
+      : bridge.agent({ action: 'bundle-files', path: root, snapshot: row.snapshot, page });
+  if (action === 'files') {
+    check(Number.isInteger(body.page) && body.page >= 1 && body.page <= maxPages);
+    const data = await pageOf(body.page);
+    return {
+      ...data,
+      root: order?.kind === 'file' ? root.slice(0, root.lastIndexOf('/')) : root,
+      authorized: !!(order || friendUntil),
+    };
+  }
+  if (action === 'sync') {
+    check(valid(body.code));
+    const key = 'mini:pair:' + body.code;
+    check(source.orderId || friendUntil, '朋友访问已失效。', 403);
+    const pair = await storage.get(key);
+    check(fresh(pair) && !pair.payload, '二维码已使用或过期。', 410);
+    const paths = source.files.map((f) => f.path),
+      until = Math.min(source.until, order?.retryUntil || friendUntil);
+
+    await storage.transaction(async (tx) => {
+      const latest = await tx.get(key);
+      check(fresh(latest) && !latest.payload, '二维码已使用或过期。', 410);
+      const current = await tx.get(sessionKey);
+      check(fresh(current) && current.owner === session.owner, '请重新登录微信。', 401);
+      check(until > Date.now(), '任务已过期，请重新选文件。', 410);
+      let grant;
+      if (order) {
+        const paid = await tx.get('order:' + order.id);
+        check(
+          paid && ['paid', 'fulfilled'].includes(paid.status) && !paid.refund && paid.paidAt + day >= until,
+          '订单当前不可下载。',
+          403,
+        );
+        grant = { kind: 'order', order: order.id, buyer: paid.buyer, paths };
+      } else {
+        check(
+          source.friendId && source.friendId === (current.codeId || current.permanent),
+          '请使用原朋友访问码。',
+          403,
+        );
+        if (current.codeId)
+          check((await tx.get('friend-code:' + current.codeId))?.until >= until, '朋友访问已失效。', 403);
+        else check(await activeFriend(bridge, current), '朋友访问已失效。', 403);
+        grant = {
+          kind: 'friend',
+          root,
+          paths,
+          codeId: current.codeId || null,
+          permanent: current.permanent || null,
+        };
+      }
+      const ticket = await issueDownloadTask(tx, grant, until);
+      const task = {
+        ...ticket,
+        path: root,
+        kind: order?.kind || 'share',
+        endpoint: order ? '/api/tools/payments/file' : '/api/tools/downloads/file',
+      };
+      await tx.put(key, { ...latest, payload: { task, files: source.files } });
+    });
+    return { taskCount: 1 };
+  }
+  const ids = source.fileIds;
+  check(
+    Array.isArray(ids) &&
+      ids.length > 0 &&
+      ids.length <= 300 &&
+      ids.every((n) => Number.isSafeInteger(n) && n >= 0) &&
+      new Set(ids).size === ids.length,
+    '每次请选择 1–300 个文件。',
+  );
+  const wanted = new Set(ids),
+    files = [];
+  let offset = 0,
+    size = 0;
+  const total = order ? order.fileCount || 1 : row.fileCount;
+  check(
+    ids.every((id) => id < total),
+    '文件序号超出范围。',
+  );
+  // Snapshot inventories always use fixed 100-file pages. Purchased selection chunks may be shorter.
+  const fixedPages = order?.kind !== 'selection';
+  const pages = fixedPages
+    ? [...new Set(ids.map((i) => Math.floor(i / 100) + 1))].sort((a, b) => a - b)
+    : Array.from({ length: maxPages }, (_, i) => i + 1);
+  for (const p of pages) {
+    if (fixedPages) offset = (p - 1) * 100;
+    const data = await pageOf(p);
+    check(data.path === root && data.total === total && data.files?.length, '文件清单已变化。', 409);
+    for (const f of data.files) {
+      if (wanted.has(offset++)) {
+        check(
+          Number.isSafeInteger(f.size) &&
+            f.size >= 0 &&
+            typeof f.name === 'string' &&
+            (order?.kind === 'file' ? f.path === root : f.path.startsWith(root + '/')),
+        );
+        files.push({ id: f.path, path: f.path, name: f.name, size: f.size });
+        size += f.size;
+      }
+    }
+    if (offset >= data.total || files.length === ids.length) break;
+  }
+  check(ids.length === files.length && Number.isSafeInteger(size), '请重新选择文件。');
+  if (action === 'quote')
+    return {
+      amountCents: files.length === 1 ? filePackage.priceCents : sharePrice(size),
+      fileCount: files.length,
+      size,
+    };
+  check(
+    order || (friendUntil && (await activeFriend(bridge, session))),
+    '请先验证朋友码或恢复已购订单。',
+    403,
+  );
+  const createdAt = Date.now(),
+    until = order?.retryUntil || Math.min(createdAt + 3600000, friendUntil, row.until);
+  const id = action === 'regenerate' ? source.id : random();
+  check(until > createdAt, '任务已过期，请重新选择。', 410);
+  const record = {
+    id,
+    createdAt,
+    until,
+    friendId: order ? null : friendId,
+    title: order?.name || row?.title,
+    orderId: orderId || '',
+    shareId: shareId || '',
+    fileIds: ids,
+    files,
+    size,
+    fileCount: files.length,
+  };
+  check(new TextEncoder().encode(JSON.stringify(record)).length <= 48000, '清单过长，请分批生成。', 413);
+  await storage.put(base + 'task:' + id, record);
+  return { id, expiresAt: until };
+}
+export async function miniRequest(bridge, request) {
+  try {
+    return json(await processMini(bridge, request));
+  } catch (error) {
+    const failure = bridge.importFailure(error);
+    if (failure) {
+      const { status, ...body } = failure;
+      return json(body, status);
+    }
+    return error.status >= 400 && error.status < 600
+      ? json({ message: error.message }, error.status)
+      : json({ message: '暂时无法完成请求，请检查分享、提取码和服务连接。' }, 502);
+  }
+}
