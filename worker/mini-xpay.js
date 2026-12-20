@@ -360,7 +360,10 @@ export async function sandboxCatalog(bridge, action) {
     const data = await invoke(bridge, '/xpay/query_upload_goods', { env: sandbox });
     const items = (data.upload_item || [])
       .filter((item) => Object.values(products).includes(item.id))
-      .map(({ id, price, upload_status }) => ({ id, price, status: upload_status }));
+      .map(({ id, price, upload_status, errmsg }) => ({
+        id, price, status: upload_status,
+        ...(upload_status === 3 ? { reason: String(errmsg || '').slice(0, 160) } : {}),
+      }));
     return { status: data.status, items };
   }
   const cents = Number(action);
