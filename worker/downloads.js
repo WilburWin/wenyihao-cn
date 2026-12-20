@@ -1,5 +1,5 @@
 // Metadata-only bridge. This service must never fetch or relay file contents.
-import {sandboxPush,reconcileSandbox,sandboxCatalog} from './mini-xpay.js';
+import {sandboxPush,reconcileSandbox} from './mini-xpay.js';
 import {miniRequest} from './mini-tools.js';
 import {ToolPayments} from './tool-payments.js';
 import {issueDownloadTask,readDownloadTask} from './download-tasks.js';
@@ -118,13 +118,6 @@ export class DownloadBridge{
   }
   async fetch(request){
     const path=new URL(request.url).pathname;
-    if(path.startsWith('/api/tools/mini/xpay-catalog/')){
-      const key=this.env.WX_XPAY_SETUP_TOKEN;
-      if(request.method!=='POST'||!key||key.length<32||!await equalSecret(request.headers.get('Authorization'),'Bearer '+key))return reply({message:'Not found'},404);
-      if(!await this.allow('xpay:test:catalog',100))return reply({message:'操作频繁。'},429);
-      try{return reply(await sandboxCatalog(this,path.split('/').at(-1)));}
-      catch(e){return reply({message:e.status?e.message:'沙箱道具服务异常。'},e.status||502);}
-    }
     if(path==='/api/tools/mini/xpay-notify')return sandboxPush(this,request);
     if(path.startsWith('/api/tools/mini/'))return miniRequest(this,request);
     if(path.startsWith('/api/tools/friend-codes/'))return this.manageCodes(request);

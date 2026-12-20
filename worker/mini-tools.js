@@ -1,4 +1,11 @@
-import { sandboxReady, createSandbox, sandboxOrders, sandboxDetail, isSandboxId } from './mini-xpay.js';
+import {
+  productFor,
+  sandboxReady,
+  createSandbox,
+  sandboxOrders,
+  sandboxDetail,
+  isSandboxId,
+} from './mini-xpay.js';
 import qrcode from 'qrcode-generator';
 import { issueDownloadTask } from './download-tasks.js';
 import { filePackage, sharePrice } from './tool-packages.js';
@@ -459,7 +466,13 @@ async function processMini(bridge, request) {
       fileCount: files.length,
       size,
     };
-    if (action === 'quote') return { ...quote, sandbox: !order && !friendUntil && sandboxReady(env) };
+    if (action === 'quote')
+      return {
+        ...quote,
+        catalogProductId: productFor(quote.amountCents, 0),
+        sandboxProductId: productFor(quote.amountCents, 1),
+        sandbox: !order && !friendUntil && sandboxReady(env),
+      };
     check(!friendUntil && !row.friendId, '已授权的文件无需购买。', 409);
     check(body.expectedCents === quote.amountCents, '价格已变化，请重新核价。', 409);
     const identity = await exchange(env, body.loginCode);

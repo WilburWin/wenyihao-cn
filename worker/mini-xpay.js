@@ -11,7 +11,22 @@ export const isSandboxId = (id) => typeof id === 'string' && /^XS[a-f0-9]{30}$/.
 const orderKey = (id) => 'xpay:test:order:' + id;
 const queueKey = (id) => 'xpay:test:queue:' + id;
 const userKey = (owner) => 'xpay:test:user:' + owner;
-const products = { 50: 'cmd_050', 100: 'cmd_100', 200: 'cmd_200', 300: 'cmd_300', 500: 'cmd_500' };
+// Existing live goods belong to the merchant. Never derive IDs by rounding the fee.
+const catalog = {
+  50: ['dj0', 'cmd_050'],
+  100: ['dj1', 'cmd_100'],
+  200: ['dj2', 'cmd_200'],
+  300: ['dj3', 'cmd_300'],
+  500: ['dj5', 'cmd_500'],
+};
+export function productFor(amountCents, env) {
+  ensure(
+    Number.isSafeInteger(amountCents) && Object.hasOwn(catalog, amountCents) && (env === 0 || env === 1),
+    '未配置对应的微信道具。',
+    400,
+  );
+  return catalog[amountCents][env];
+}
 export function sandboxReady(env) {
   return !!(
     env.WX_MINI_APP_ID === 'wx932feed8ee8a8bb3' &&
@@ -62,7 +77,7 @@ export async function createSandbox(bridge, owner, wx, quote) {
   } = bridge;
   requireConfig(env);
   const { amountCents: priceCents, fileCount, size } = quote,
-    productId = products[priceCents];
+    productId = productFor(priceCents, sandbox);
   ensure(productId && wx.openid && wx.session_key, '微信登录已过期，请重新登录。', 401);
   const id = 'XS' + crypto.randomUUID().replaceAll('-', '').slice(0, 30),
     createdAt = Date.now();
@@ -351,41 +366,4 @@ export async function sandboxPush(bridge, request) {
   } catch {
     return reply(false);
   }
-}
-
-// Operator-only provisioning. The optional setup credential is distinct from all payment and push keys.
-// Never accept a caller-supplied image URL, price, environment, product name or API path.
-export async function sandboxCatalog(bridge, action) {
-  if (action === 'status') {
-    const data = await invoke(bridge, '/xpay/query_upload_goods', { env: sandbox });
-    const items = (data.upload_item || [])
-      .filter((item) => Object.values(products).includes(item.id))
-      .map(({ id, price, upload_status, errmsg }) => ({
-        id, price, status: upload_status,
-        ...(upload_status === 3 ? { reason: String(errmsg || '').slice(0, 160) } : {}),
-      }));
-    return { status: data.status, items };
-  }
-  const cents = Number(action);
-  ensure(Object.hasOwn(products, cents) && String(cents) === action, '未知测试档位。', 400);
-  const title = {
-    50: '单文件',
-    100: '多文件50GB内',
-    200: '多文件500GB内',
-    300: '多文件1TB内',
-    500: '多文件超过1TB',
-  }[cents];
-  await invoke(bridge, '/xpay/start_upload_goods', {
-    upload_item: [
-      {
-        id: products[cents],
-        name: '易下载' + title + '测试',
-        price: cents,
-        remark: '微信沙箱测试道具，验证文件任务服务流程，不提供正式下载权益。',
-        item_url: 'https://wenyihao.cn/tools/cmd-service-200.png',
-      },
-    ],
-    env: sandbox,
-  });
-  return { accepted: true, id: products[cents] };
 }

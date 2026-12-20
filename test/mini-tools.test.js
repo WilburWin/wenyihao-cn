@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DownloadBridge } from '../worker/downloads.js';
-import { sign, reconcileSandbox } from '../worker/mini-xpay.js';
+import { sign, reconcileSandbox, productFor } from '../worker/mini-xpay.js';
 import { createHash, createHmac } from 'node:crypto';
 import { prepareTask } from '../public/tools/download-tasks.js';
 const hash = (s) => createHash('sha256').update(s).digest('hex');
@@ -387,45 +387,23 @@ test('xpay: scheduled recovery works without client callback and never accepts a
   await create({}, 503);
 });
 
-test('xpay: operator catalog cannot accept arbitrary products, secrets, amounts or URLs', async (t) => {
-  const { bridge } = setup();
-  const key = 'x'.repeat(48);
-  const post = (action, auth = key) =>
-    bridge.fetch(
-      new Request(origin + '/api/tools/mini/xpay-catalog/' + action, {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + auth },
-        body: JSON.stringify({ env: 0, price: 1, item_url: 'https://invalid.example' }),
-      }),
-    );
-  assert.equal((await post('100')).status, 404);
-  Object.assign(bridge.env, {
-    WX_MINI_APP_ID: 'wx932feed8ee8a8bb3',
-    WX_MINI_APP_SECRET: 'fixture',
-    WX_XPAY_OFFER_ID: '1450779993',
-    WX_XPAY_SANDBOX_APP_KEY: 'fixture',
-    WX_XPAY_SETUP_TOKEN: key,
-  });
-  assert.equal((await post('100', 'wrong')).status, 404);
-  assert.equal((await post('10')).status, 400);
-  const items = [];
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
-    if (url.includes('/cgi-bin/stable_token'))
-      return Response.json({ access_token: 'token', expires_in: 7200 });
-    const body = JSON.parse(options.body);
-    assert.equal(body.env, 1);
-    assert.equal(body.upload_item.length, 1);
-    const item = body.upload_item[0];
-    items.push([item.id, item.price]);
-    assert.equal(item.item_url, 'https://wenyihao.cn/tools/cmd-service-200.png');
-    return Response.json({ errcode: 0 });
-  });
-  for (const amount of [50, 100, 200, 300, 500]) assert.equal((await post(amount)).status, 200);
-  assert.deepEqual(items, [
-    ['cmd_050', 50],
-    ['cmd_100', 100],
-    ['cmd_200', 200],
-    ['cmd_300', 300],
-    ['cmd_500', 500],
-  ]);
+test('xpay: five live product IDs are isolated from all test orders', async (t) => {
+  for (const [cents, live, testId] of [
+    [50, 'dj0', 'cmd_050'],
+    [100, 'dj1', 'cmd_100'],
+    [200, 'dj2', 'cmd_200'],
+    [300, 'dj3', 'cmd_300'],
+    [500, 'dj5', 'cmd_500'],
+  ]) {
+    assert.equal(productFor(cents, 0), live);
+    assert.equal(productFor(cents, 1), testId);
+  }
+  assert.throws(() => productFor(50, undefined));
+  assert.throws(() => productFor(400, 0));
+  const { create, run, input } = await sandbox(t);
+  const quote = await run('quote', input);
+  assert.equal(quote.catalogProductId, 'dj0');
+  assert.equal(quote.sandboxProductId, 'cmd_050');
+  const { payData } = await create({ productId: 'dj0' });
+  assert.equal(JSON.parse(payData.signData).productId, quote.sandboxProductId);
 });
