@@ -19,7 +19,7 @@ export function validateFeedback(data){
  if(typeof data.requestId!=='string'||!/^[a-f0-9-]{36}$/.test(data.requestId))throw failure('提交标识无效，请刷新重试。');
  const message=field(data.message,3000,'问题描述'),contact=field(data.contact,120,'联系方式'),orderId=field(data.orderId,34,'订单号');
  if(message.length<5)throw failure('请至少填写 5 个字的问题描述。');
- if(orderId&&!/^DL[a-f0-9]{32}$/.test(orderId))throw failure('请填写本站 DL 开头的订单号，或暂时留空。');
+ if(orderId&&!/^(?:DL[a-f0-9]{32}|XP[a-f0-9]{30})$/.test(orderId))throw failure('请填写 DL 或 XP 开头的订单号，或暂时留空。');
  return {kind:data.kind,message,contact,orderId,requestId:data.requestId};
 }
 export class ToolFeedback{

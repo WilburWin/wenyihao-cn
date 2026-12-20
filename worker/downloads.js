@@ -1,5 +1,5 @@
 // Metadata-only bridge. This service must never fetch or relay file contents.
-import {sandboxPush,reconcileSandbox} from './mini-xpay.js';
+import {xpayPush,reconcileXpay,paidSelection} from './mini-xpay.js';
 import {miniRequest} from './mini-tools.js';
 import {ToolPayments} from './tool-payments.js';
 import {issueDownloadTask,readDownloadTask} from './download-tasks.js';
@@ -118,7 +118,7 @@ export class DownloadBridge{
   }
   async fetch(request){
     const path=new URL(request.url).pathname;
-    if(path==='/api/tools/mini/xpay-notify')return sandboxPush(this,request);
+    if(path==='/api/tools/mini/xpay-notify')return xpayPush(this,request);
     if(path.startsWith('/api/tools/mini/'))return miniRequest(this,request);
     if(path.startsWith('/api/tools/friend-codes/'))return this.manageCodes(request);
     if(path.startsWith('/api/tools/feedback/'))return new ToolFeedback({storage:this.ctx.storage,env:this.env}).handle(request);
@@ -133,6 +133,19 @@ export class DownloadBridge{
       try{
         if(!['GET','HEAD'].includes(request.method))return reply({message:'下载任务无效。'},405);
         const url=new URL(request.url),grant=await readDownloadTask(this.ctx.storage,url.searchParams.get('task'));
+        if(grant?.kind==='xpay'){
+          const file=safePath(url.searchParams.get('path'));
+          if(!grant.paths.includes(file))return reply({message:'文件不在本次同步范围内。'},403);
+          const checkPaid=async()=>{
+            const paid=await paidSelection(this.ctx.storage,grant.owner,grant.order).catch(()=>null);
+            return paid&&grant.until>Date.now()&&paid.files.some(f=>f.path===file)?paid:null;
+          };
+          const paid=await checkPaid();
+          if(!paid)return reply({message:'微信订单已退款或过期。'},410);
+          const data=await this.agent({action:'bundle-link',path:paid.path,snapshot:paid.snapshot,filePath:file});
+          if(!await checkPaid())return reply({message:'微信订单已退款或过期。'},410);
+          return new Response(null,{status:302,headers:{Location:safeDownload(data.url),'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
+        }
         if(!grant||grant.kind!=='friend'||(grant.permanent&&grant.permanent!==await digestKey(this.env.DOWNLOAD_ACCESS_CODE||''))||(grant.codeId&&!await this.activeCode(grant.codeId)))return reply({message:'下载任务已过期，请重新生成。'},410);
         const file=safePath(url.searchParams.get('path'));
         if(grant.paths&&!grant.paths.includes(file))return reply({message:'文件不在本次同步范围内。'},403);
@@ -213,7 +226,7 @@ export class DownloadBridge{
   }
   async alarm(){
     // Keep payment recovery running when the buyer closes the browser.
-    try{await this.payments().reconcile();await reconcileSandbox(this);}finally{
+    try{try{await this.payments().reconcile();}finally{await reconcileXpay(this);}}finally{
       for(const [key,row]of await this.ctx.storage.list())if(row.until<Date.now())await this.ctx.storage.delete(key);
       if((await this.ctx.storage.list({limit:1})).size){const alarm=await this.ctx.storage.getAlarm?.();if(!alarm||alarm>Date.now()+3600000)await this.ctx.storage.setAlarm(Date.now()+3600000);}
     }

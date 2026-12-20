@@ -1,16 +1,19 @@
-// WeChat virtual goods, SANDBOX ONLY. This ledger must never issue production download grants.
-const sandbox = 1,
-  day = 86400000,
+// Environment is derived from server-generated IDs, never from a client callback.
+const day = 86400000,
   retryMs = 300000;
 const bytes = (s) => new TextEncoder().encode(s);
 const hex = (data) => Array.from(new Uint8Array(data), (n) => n.toString(16).padStart(2, '0')).join('');
-const ensure = (condition, message = '微信沙箱查单异常，请稍后刷新。', status = 502) => {
+const ensure = (condition, message = '微信查单异常，请稍后刷新。', status = 502) => {
   if (!condition) throw Object.assign(Error(message), { status });
 };
 export const isSandboxId = (id) => typeof id === 'string' && /^XS[a-f0-9]{30}$/.test(id);
-const orderKey = (id) => 'xpay:test:order:' + id;
-const queueKey = (id) => 'xpay:test:queue:' + id;
-const userKey = (owner) => 'xpay:test:user:' + owner;
+export const isLiveId = (id) => typeof id === 'string' && /^XP[a-f0-9]{30}$/.test(id);
+const prefix = (live) => (live ? 'xpay:live:' : 'xpay:test:');
+const orderKey = (id) => prefix(isLiveId(id)) + 'order:' + id;
+const queueKey = (id) => prefix(isLiveId(id)) + 'queue:' + id;
+const userKey = (owner, live) => prefix(live) + 'user:' + owner;
+const manifestKey = (id) => 'xpay:live:manifest:' + id;
+const active = (row) => row?.status === 'paid' && row.retryUntil > Date.now();
 // Existing live goods belong to the merchant. Never derive IDs by rounding the fee.
 const catalog = {
   50: ['dj0', 'cmd_050'],
@@ -27,17 +30,19 @@ export function productFor(amountCents, env) {
   );
   return catalog[amountCents][env];
 }
-export function sandboxReady(env) {
+function configured(env, live) {
   return !!(
     env.WX_MINI_APP_ID === 'wx932feed8ee8a8bb3' &&
     env.WX_MINI_APP_SECRET &&
     env.WX_XPAY_OFFER_ID === '1450779993' &&
-    env.WX_XPAY_SANDBOX_APP_KEY
+    appKey(env, live)
   );
 }
-function requireConfig(env) {
-  ensure(sandboxReady(env), '微信虚拟支付沙箱未配置。', 503);
-}
+const appKey = (env, live) => (live ? env.WX_XPAY_LIVE_APP_KEY : env.WX_XPAY_SANDBOX_APP_KEY);
+export const liveReady = (env) =>
+  env.WX_XPAY_LIVE_ENABLED === 'true' && !!env.WX_XPAY_PUSH_TOKEN && configured(env, true);
+export const sandboxReady = (env) =>
+  !env.WX_XPAY_LIVE_APP_KEY && env.WX_XPAY_LIVE_ENABLED !== 'true' && configured(env, false);
 export async function sign(secret, text) {
   const key = await crypto.subtle.importKey(
     'raw',
@@ -61,8 +66,15 @@ function view(row) {
     productId,
     paidAt,
     status,
-    sandbox: true,
-    name: '沙箱测试 · ' + productId,
+    ...(isLiveId(id)
+      ? {
+          live: true,
+          sandbox: false,
+          name: row.name,
+          retryUntil: row.retryUntil,
+          taskId: active(row) ? row.taskId : undefined,
+        }
+      : { sandbox: true, name: '沙箱测试 · ' + productId }),
   };
 }
 async function schedule(tx) {
@@ -70,28 +82,30 @@ async function schedule(tx) {
   const alarm = await tx.getAlarm?.();
   if (!alarm || alarm > next) await tx.setAlarm(next);
 }
-export async function createSandbox(bridge, owner, wx, quote) {
+export async function createXpay(bridge, owner, wx, quote, selection) {
   const {
     env,
     ctx: { storage },
   } = bridge;
-  requireConfig(env);
+  const live = !!selection,
+    environment = live ? 0 : 1;
+  ensure(live ? liveReady(env) : sandboxReady(env), '当前支付环境未开放。', 503);
   const { amountCents: priceCents, fileCount, size } = quote,
-    productId = productFor(priceCents, sandbox);
+    productId = productFor(priceCents, environment);
   ensure(productId && wx.openid && wx.session_key, '微信登录已过期，请重新登录。', 401);
-  const id = 'XS' + crypto.randomUUID().replaceAll('-', '').slice(0, 30),
+  const id = (live ? 'XP' : 'XS') + crypto.randomUUID().replaceAll('-', '').slice(0, 30),
     createdAt = Date.now();
   const signData = JSON.stringify({
     offerId: env.WX_XPAY_OFFER_ID,
     buyQuantity: 1,
-    env: sandbox,
+    env: environment,
     currencyType: 'CNY',
     productId,
     goodsPrice: priceCents,
     outTradeNo: id,
     attach: id,
   });
-  const paySig = await sign(env.WX_XPAY_SANDBOX_APP_KEY, 'requestVirtualPayment&' + signData);
+  const paySig = await sign(appKey(env, live), 'requestVirtualPayment&' + signData);
   const signature = await sign(wx.session_key, signData);
   const row = {
     id,
@@ -106,21 +120,88 @@ export async function createSandbox(bridge, owner, wx, quote) {
     fileCount,
     size,
   };
-  await storage.transaction(async (tx) => {
-    const index = await tx.get(userKey(owner));
+  if (live) {
+    const { path, snapshot, files, name } = selection;
+    ensure(
+      files.length === fileCount && bytes(JSON.stringify(selection)).length <= 47000,
+      '清单过长，请分批购买。',
+      413,
+    );
+    // Same captured paths, regardless of click order or a new import of the same snapshot.
+    const digest = hex(
+      await crypto.subtle.digest(
+        'SHA-256',
+        bytes(JSON.stringify([owner, path, snapshot, files.map((f) => f.path).sort()])),
+      ),
+    );
+    Object.assign(row, { path, snapshot, name, selectionKey: 'xpay:live:selection:' + digest });
+  }
+  const existing = await storage.transaction(async (tx) => {
+    if (live) {
+      const link = await tx.get(row.selectionKey);
+      const previous = link && (await tx.get(orderKey(link.id)));
+      if (
+        previous?.owner === owner &&
+        (active(previous) || (previous.status === 'pending' && previous.expiresAt > Date.now()))
+      )
+        return previous;
+      await tx.put(row.selectionKey, { id, until: row.expiresAt });
+      await tx.put(manifestKey(id), { files: selection.files, until: row.until });
+    }
+    const key = userKey(owner, live),
+      index = await tx.get(key);
     ensure(!(await tx.get(orderKey(id))), '单号冲突，请重试。', 409);
-    await tx.put(userKey(owner), { until: row.until, ids: [id, ...(index?.ids || [])].slice(0, 30) });
+    await tx.put(key, {
+      until: Math.max(index?.until || 0, row.until),
+      ids: [id, ...(index?.ids || [])].slice(0, live ? 300 : 30),
+    });
     await tx.put(orderKey(id), row);
-    await tx.put(queueKey(id), { id, until: row.expiresAt });
+    await tx.put(queueKey(id), { id, until: live ? createdAt + day : row.expiresAt });
     await schedule(tx);
   });
+  if (existing) return { order: view(existing), existing: true };
   return { order: view(row), payData: { mode: 'short_series_goods', signData, paySig, signature } };
 }
-export async function sandboxOrders(storage, owner) {
-  const index = await storage.get(userKey(owner));
+export async function xpayOrders(storage, owner, live) {
+  const index = await storage.get(userKey(owner, live));
   if (!index) return [];
   const rows = await Promise.all(index.ids.map((id) => storage.get(orderKey(id))));
   return rows.filter((r) => r?.owner === owner && r.until > Date.now()).map(view);
+}
+export async function paidSelection(storage, owner, id) {
+  ensure(isLiveId(id) && owner, '微信订单无效。', 403);
+  const row = await load(storage, id, owner);
+  ensure(active(row), '订单未授权、已退款或已到期。', 403);
+  const manifest = await storage.get(manifestKey(id));
+  ensure(manifest?.until > Date.now() && manifest.files.length === row.fileCount, '已购清单不可用。', 410);
+  return { ...row, files: manifest.files, kind: 'share' };
+}
+async function deliver(tx, row) {
+  const { owner, id, paidAt, selectionKey } = row;
+  const until = paidAt + day;
+  row.retryUntil = until;
+  row.until = paidAt + 180 * day;
+  const idx = await tx.get(userKey(owner, true));
+  await tx.put(userKey(owner, true), {
+    until: Math.max(idx?.until || 0, row.until),
+    ids: [id, ...(idx?.ids || []).filter((n) => n !== id)].slice(0, 300),
+  });
+  if (until <= Date.now()) return;
+  const manifest = await tx.get(manifestKey(id));
+  ensure(manifest?.files.length === row.fileCount, '订单清单已失效，请联系客服。');
+  row.taskId = crypto.randomUUID().replaceAll('-', '');
+  await tx.put(selectionKey, { id, until });
+  await tx.put('mini:user:' + owner + ':task:' + row.taskId, {
+    id: row.taskId,
+    orderId: id,
+    title: row.name,
+    createdAt: Date.now(),
+    until,
+    files: manifest.files,
+    fileIds: manifest.files.map((_, i) => i),
+    size: row.size,
+    fileCount: row.fileCount,
+  });
 }
 async function post(path, body, params = {}) {
   try {
@@ -143,10 +224,11 @@ async function invoke(bridge, path, input) {
     env,
     ctx: { storage },
   } = bridge;
-  requireConfig(env);
-  const key = 'xpay:test:token:' + env.WX_MINI_APP_ID;
+  const live = input.env === 0;
+  ensure(configured(env, live), '微信支付查单未配置。', 503);
+  const key = prefix(live) + 'token:' + env.WX_MINI_APP_ID;
   const body = JSON.stringify(input),
-    pay_sig = await sign(env.WX_XPAY_SANDBOX_APP_KEY, path + '&' + body);
+    pay_sig = await sign(appKey(env, live), path + '&' + body);
   for (let attempt = 0; attempt < 2; attempt++) {
     let token = await storage.get(key);
     if (!token || token.until <= Date.now()) {
@@ -174,7 +256,7 @@ async function invoke(bridge, path, input) {
     }
     ensure(
       data.errcode === 0,
-      '微信沙箱接口未确认订单' +
+      '微信接口未确认订单' +
         (Number.isSafeInteger(data.errcode) ? `（${data.errcode}）` : '') +
         '，请稍后刷新。',
     );
@@ -183,20 +265,31 @@ async function invoke(bridge, path, input) {
   ensure(false, '微信接口凭证已过期。');
 }
 async function load(storage, id, owner) {
-  ensure(isSandboxId(id), '沙箱订单号无效。', 400);
+  ensure(isSandboxId(id) || isLiveId(id), '微信订单号无效。', 400);
   const row = await storage.get(orderKey(id));
-  ensure(row && row.until > Date.now() && (!owner || owner === row.owner), '沙箱订单不存在。', 404);
+  ensure(row && row.until > Date.now() && (!owner || owner === row.owner), '微信订单不存在。', 404);
   return row;
 }
 async function reconcile(bridge, row, push = false, expectedWxId) {
   const {
     ctx: { storage },
   } = bridge;
-  const { id, openid } = row;
-  const { order: o } = await invoke(bridge, '/xpay/query_order', { openid, env: sandbox, order_id: id });
+  const { id, openid } = row,
+    live = isLiveId(id),
+    environment = live ? 0 : 1,
+    delivered = live ? 'paid' : 'tested';
+  const { order: o } = await invoke(bridge, '/xpay/query_order', {
+    openid,
+    env: environment,
+    order_id: id,
+  });
   // The query response uses env_type=2 for sandbox, unlike env=1 in the request.
   ensure(
-    o && o.order_id === id && o.env_type === 2 && o.order_type === 0 && (!o.openid || o.openid === openid),
+    o &&
+      o.order_id === id &&
+      o.env_type === environment + 1 &&
+      (o.order_type === 0 || (live && o.order_type === 7 && row.priceCents >= 100)) &&
+      (!o.openid || o.openid === openid),
     '微信订单环境或身份不匹配。',
   );
   if (expectedWxId) ensure(o.wx_order_id === expectedWxId);
@@ -213,6 +306,8 @@ async function reconcile(bridge, row, push = false, expectedWxId) {
         o.paid_fee === row.priceCents &&
         Number.isSafeInteger(o.paid_time) &&
         o.paid_time > 0 &&
+        o.paid_time * 1000 >= row.createdAt - 300000 &&
+        o.paid_time * 1000 <= Date.now() + 300000 &&
         typeof o.wx_order_id === 'string' &&
         o.wx_order_id.length > 0 &&
         o.wx_order_id.length <= 128,
@@ -227,46 +322,62 @@ async function reconcile(bridge, row, push = false, expectedWxId) {
       current.status = refunded ? 'refunded' : 'closed';
       current.ack = false;
     } else {
-      const key = 'xpay:test:wx:' + o.wx_order_id,
+      const key = prefix(live) + 'wx:' + o.wx_order_id,
         prior = await tx.get(key);
       ensure(!prior || prior.id === id, '微信平台单号已关联其他订单。', 409);
-      if (!prior) await tx.put(key, { id, until: current.until });
-      // The sandbox receipt is the complete test entitlement. No DL order, friend code or file grant.
-      current.status = 'tested';
+      if (current.paidAt) ensure(current.paidAt === o.paid_time * 1000);
       current.wxOrderId = o.wx_order_id;
       current.paidAt = o.paid_time * 1000;
+      if (live && current.status === 'pending') await deliver(tx, current);
+      current.status = delivered;
+      if (!prior) await tx.put(key, { id, until: current.until });
       current.ack = !!current.ack || push || o.status === 4;
     }
     await tx.put(orderKey(id), current);
-    if (current.ack || refunded || closed) await tx.delete(queueKey(id));
+    if (refunded || closed || (current.ack && !active(current))) await tx.delete(queueKey(id));
     else {
-      await tx.put(queueKey(id), { id, until: current.until });
+      await tx.put(queueKey(id), {
+        id,
+        checked: Date.now(),
+        until: current.ack ? current.retryUntil : current.paidAt + 7 * day,
+      });
       await schedule(tx);
     }
     return current;
   });
-  if (saved.status === 'tested' && !saved.ack) {
-    await invoke(bridge, '/xpay/notify_provide_goods', { env: sandbox, wx_order_id: saved.wxOrderId });
-    await storage.transaction(async (tx) => {
-      const latest = await load(tx, id, row.owner);
-      if (latest.status === 'tested') {
-        await tx.put(orderKey(id), { ...latest, ack: true });
-        await tx.delete(queueKey(id));
-      }
-    });
+  if (saved.status === delivered && !saved.ack) {
+    try {
+      await invoke(bridge, '/xpay/notify_provide_goods', {
+        env: environment,
+        wx_order_id: saved.wxOrderId,
+      });
+      await storage.transaction(async (tx) => {
+        const latest = await load(tx, id, row.owner);
+        if (latest.status === delivered) {
+          await tx.put(orderKey(id), { ...latest, ack: true });
+          if (active(latest))
+            await tx.put(queueKey(id), { id, checked: Date.now(), until: latest.retryUntil });
+          else await tx.delete(queueKey(id));
+        }
+      });
+    } catch {
+      /* Entitlement is committed. Leave the acknowledgement queued for retry. */
+    }
   }
-  return view(saved);
+  return view(await load(storage, id, row.owner));
 }
-export async function sandboxDetail(bridge, owner, id) {
+export async function xpayDetail(bridge, owner, id) {
   const row = await load(bridge.ctx.storage, id, owner);
   if (['refunded', 'closed'].includes(row.status)) return { order: view(row) };
-  ensure(await bridge.allow('xpay:test:check:' + owner, 120), '查单频繁，请稍后再试。', 429);
+  ensure(await bridge.allow(prefix(isLiveId(id)) + 'check:' + owner, 120), '查单频繁，请稍后再试。', 429);
   return { order: await reconcile(bridge, row) };
 }
-export async function reconcileSandbox(bridge) {
-  if (!sandboxReady(bridge.env)) return;
+export async function reconcileXpay(bridge) {
+  for (const live of [true, false]) if (configured(bridge.env, live)) await reconcileQueue(bridge, live);
+}
+async function reconcileQueue(bridge, live) {
   const storage = bridge.ctx.storage,
-    queue = await storage.list({ prefix: 'xpay:test:queue:' });
+    queue = await storage.list({ prefix: prefix(live) + 'queue:' });
   const pending = [...queue.values()]
     .filter((item) => item.until > Date.now())
     .sort((a, b) => (a.checked || 0) - (b.checked || 0));
@@ -282,13 +393,14 @@ export async function reconcileSandbox(bridge) {
   }
 }
 // Plain-mode push signature covers timestamp/nonce, NOT message contents. Use only as a hint to query WeChat.
-export async function sandboxPush(bridge, request) {
+export async function xpayPush(bridge, request) {
   const {
     env,
     ctx: { storage },
   } = bridge;
   const token = env.WX_XPAY_PUSH_TOKEN;
-  if (!token || !sandboxReady(env)) return new Response('Unavailable', { status: 503 });
+  if (!token || !(configured(env, true) || configured(env, false)))
+    return new Response('Unavailable', { status: 503 });
   const q = new URL(request.url).searchParams,
     timestamp = q.get('timestamp'),
     nonce = q.get('nonce'),
@@ -346,23 +458,25 @@ export async function sandboxPush(bridge, request) {
       refund = event === 'xpay_refund_notify';
     if (!refund && event !== 'xpay_goods_deliver_notify') return new Response('success');
     const id = field(refund ? 'MchOrderId' : 'OutTradeNo');
-    ensure(isSandboxId(id));
+    const live = isLiveId(id),
+      delivered = live ? 'paid' : 'tested';
+    ensure(live || isSandboxId(id));
     const row = await load(storage, id);
     ensure(field('OpenId') === row.openid);
     const wxId = refund ? field('WxOrderId') : json ? data.WeChatPayInfo?.MchOrderNo : field('MchOrderNo');
     if (row.wxOrderId && wxId) ensure(row.wxOrderId === wxId);
     if (!refund)
       ensure(
-        String(field('Env')) === '1' &&
+        String(field('Env')) === (live ? '0' : '1') &&
           field('ProductId') === row.productId &&
           String(field('Quantity')) === '1' &&
           Number(field('ActualPrice')) === row.priceCents &&
           field('Attach') === id,
       );
     if (refund && String(field('RetCode')) !== '0') return reply(true);
-    if (row.status === 'refunded' || (!refund && row.status === 'tested' && row.ack)) return reply(true);
+    if (row.status === 'refunded' || (!refund && row.status === delivered && row.ack)) return reply(true);
     const current = await reconcile(bridge, row, !refund, wxId);
-    return reply(current.status === (refund ? 'refunded' : 'tested'));
+    return reply(current.status === (refund ? 'refunded' : delivered));
   } catch {
     return reply(false);
   }

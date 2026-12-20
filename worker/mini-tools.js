@@ -1,9 +1,12 @@
 import {
   productFor,
   sandboxReady,
-  createSandbox,
-  sandboxOrders,
-  sandboxDetail,
+  createXpay,
+  liveReady,
+  isLiveId,
+  paidSelection,
+  xpayOrders,
+  xpayDetail,
   isSandboxId,
 } from './mini-xpay.js';
 import qrcode from 'qrcode-generator';
@@ -143,6 +146,7 @@ async function processMini(bridge, request) {
     429,
   );
   const body = await readBody(request);
+  if (action === 'payment-options') return { live: liveReady(env), sandbox: sandboxReady(env) };
   if (browser) return desktop(storage, action, body);
   if (action === 'login') return login(env, storage, body.code);
   const token = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('Authorization') || '')?.[1];
@@ -196,13 +200,15 @@ async function processMini(bridge, request) {
   if (action === 'feedback') return internal('feedback/submit', body);
   if (action === 'recover') return internal('payments/recover', { id: body.id });
   if (action === 'orders') {
-    const tests = await sandboxOrders(storage, session.owner);
+    const tests = sandboxReady(env) ? await xpayOrders(storage, session.owner, false) : [];
+    const live = await xpayOrders(storage, session.owner, true);
     const { orders } = fresh(await storage.get(base + 'buyer'))
       ? await internal('payments/session', { restore: true })
       : { orders: [] };
-    return { orders: [...tests, ...orders].sort((a, b) => b.createdAt - a.createdAt) };
+    return { orders: [...live, ...tests, ...orders].sort((a, b) => b.createdAt - a.createdAt) };
   }
-  if (action === 'detail' && isSandboxId(body.id)) return sandboxDetail(bridge, session.owner, body.id);
+  if (action === 'detail' && (isSandboxId(body.id) || isLiveId(body.id)))
+    return xpayDetail(bridge, session.owner, body.id);
   if (action === 'detail') return { order: (await internal('payments/status', { id: body.id })).order };
   if (action === 'import') {
     check(await bridge.allow('mini:import:' + session.owner, 30), '解析次数较多，请稍后再试。', 429);
@@ -216,7 +222,7 @@ async function processMini(bridge, request) {
       '提取码应为四位字母或数字。',
     );
     let path;
-    const preview = !friendUntil && sandboxReady(env);
+    const preview = !friendUntil && (liveReady(env) || sandboxReady(env));
     if (friendUntil || preview) {
       check(await bridge.allow('global', 2000), '今日服务额度已用完。', 429);
       ({ path } = await bridge.agent({ action: 'import', link: body.link, code: body.code }));
@@ -259,10 +265,12 @@ async function processMini(bridge, request) {
     const canUseFriend = await activeFriend(bridge, session);
     const orders =
       tasks &&
-      Array.from(rows.values()).some((row) => row.orderId) &&
+      Array.from(rows.values()).some((row) => row.orderId && !isLiveId(row.orderId)) &&
       fresh(await storage.get(base + 'buyer'))
         ? (await internal('payments/session', { restore: true })).orders
         : [];
+    if (tasks && Array.from(rows.values()).some((r) => isLiveId(r.orderId)))
+      orders.push(...(await xpayOrders(storage, session.owner, true)));
     const list = Array.from(rows.values())
       .filter(
         (row) =>
@@ -300,23 +308,32 @@ async function processMini(bridge, request) {
     check(fresh(source), '任务已过期，请重新选文件。', 410);
   }
   check(
-    ['files', 'quote', 'sandbox-order', 'task', 'regenerate', 'sync'].includes(action),
+    ['files', 'quote', 'live-order', 'sandbox-order', 'task', 'regenerate', 'sync'].includes(action),
     '未知操作。',
     404,
   );
   const { shareId, orderId } = source;
+  if (action === 'live-order') {
+    check(liveReady(env), '当前未开放正式支付。', 503);
+    check(!orderId && body.env === 0 && valid(shareId), '正式订单参数错误。');
+    check(await bridge.allow('xpay:live:create:' + session.owner, 20), '下单频繁，请稍后再试。', 429);
+  }
   if (action === 'sandbox-order') {
     check(sandboxReady(env), '微信虚拟支付沙箱未配置。', 503);
     check(!orderId && body.env === 1 && valid(shareId), '仅支持沙箱环境。');
     check(await bridge.allow('xpay:test:create:' + session.owner, 20), '沙箱下单频繁，请稍后再试。', 429);
   }
-  if (['task', 'regenerate', 'quote', 'sandbox-order'].includes(action))
+  if (['task', 'regenerate', 'quote', 'live-order', 'sandbox-order'].includes(action))
     check(await bridge.allow('mini:build:' + session.owner, 80), '请稍后再生成任务。', 429);
   let row,
     root,
     order,
     friendUntil = 0;
-  if (orderId) {
+  if (isLiveId(orderId)) {
+    if (action === 'sync') await xpayDetail(bridge, session.owner, orderId);
+    order = await paidSelection(storage, session.owner, orderId);
+    root = order.path;
+  } else if (orderId) {
     const result = await internal('payments/session', { restore: true });
     order = result.orders.find((o) => o.id === orderId);
     check(
@@ -342,7 +359,7 @@ async function processMini(bridge, request) {
     );
     check(
       friendUntil ||
-        (row.preview && sandboxReady(env)) ||
+        (row.preview && (liveReady(env) || sandboxReady(env))) ||
         (pay.cfg.enabled &&
           (await pay.allowed(
             new Request(url, { headers: { Cookie: (await storage.get(base + 'buyer'))?.cookie || '' } }),
@@ -353,9 +370,16 @@ async function processMini(bridge, request) {
     );
   }
   const pageOf = async (page) =>
-    order
-      ? internal('payments/files', { id: orderId, page })
-      : bridge.agent({ action: 'bundle-files', path: root, snapshot: row.snapshot, page });
+    isLiveId(orderId)
+      ? {
+          path: root,
+          total: order.fileCount,
+          page,
+          files: order.files.slice((page - 1) * 100, page * 100),
+        }
+      : order
+        ? internal('payments/files', { id: orderId, page })
+        : bridge.agent({ action: 'bundle-files', path: root, snapshot: row.snapshot, page });
   if (action === 'files') {
     check(Number.isInteger(body.page) && body.page >= 1 && body.page <= maxPages);
     const data = await pageOf(body.page);
@@ -363,6 +387,7 @@ async function processMini(bridge, request) {
       ...data,
       root: order?.kind === 'file' ? root.slice(0, root.lastIndexOf('/')) : root,
       authorized: !!(order || friendUntil),
+      live: !order && !friendUntil && liveReady(env),
       sandbox: !order && !friendUntil && sandboxReady(env),
     };
   }
@@ -382,7 +407,16 @@ async function processMini(bridge, request) {
       check(fresh(current) && current.owner === session.owner, '请重新登录微信。', 401);
       check(until > Date.now(), '任务已过期，请重新选文件。', 410);
       let grant;
-      if (order) {
+      if (isLiveId(orderId)) {
+        const paid = await paidSelection(tx, current.owner, orderId);
+        const allowed = new Set(paid.files.map((f) => f.path));
+        check(
+          paid.retryUntil >= until && paths.every((path) => allowed.has(path)),
+          '不在已购范围内。',
+          403,
+        );
+        grant = { kind: 'xpay', owner: current.owner, order: orderId, paths };
+      } else if (order) {
         const paid = await tx.get('order:' + order.id);
         check(
           paid && ['paid', 'fulfilled'].includes(paid.status) && !paid.refund && paid.paidAt + day >= until,
@@ -412,7 +446,7 @@ async function processMini(bridge, request) {
         ...ticket,
         path: root,
         kind: order?.kind || 'share',
-        endpoint: order ? '/api/tools/payments/file' : '/api/tools/downloads/file',
+        endpoint: order && !isLiveId(orderId) ? '/api/tools/payments/file' : '/api/tools/downloads/file',
       };
       await tx.put(key, { ...latest, payload: { task, files: source.files } });
     });
@@ -460,7 +494,7 @@ async function processMini(bridge, request) {
     if (offset >= data.total || files.length === ids.length) break;
   }
   check(ids.length === files.length && Number.isSafeInteger(size), '请重新选择文件。');
-  if (action === 'quote' || action === 'sandbox-order') {
+  if (action === 'quote' || action === 'sandbox-order' || action === 'live-order') {
     const quote = {
       amountCents: files.length === 1 ? filePackage.priceCents : sharePrice(size),
       fileCount: files.length,
@@ -471,6 +505,7 @@ async function processMini(bridge, request) {
         ...quote,
         catalogProductId: productFor(quote.amountCents, 0),
         sandboxProductId: productFor(quote.amountCents, 1),
+        live: !order && !friendUntil && liveReady(env),
         sandbox: !order && !friendUntil && sandboxReady(env),
       };
     check(!friendUntil && !row.friendId, '已授权的文件无需购买。', 409);
@@ -483,7 +518,29 @@ async function processMini(bridge, request) {
       401,
     );
     check(fresh(row) && !(await activeFriend(bridge, latest)), '请重新核对文件及访问权限。', 409);
-    return createSandbox(bridge, session.owner, identity, quote);
+    if (action === 'live-order') {
+      check(
+        new Set(files.map((f) => f.path)).size === files.length &&
+          files.every((f) => pay.safePath(f.path) === f.path),
+        '文件路径无效。',
+        409,
+      );
+      // Check the snapshot and agent before offering a real charge. Never retain the temporary URL.
+      const probe = await bridge.agent({
+        action: 'bundle-link',
+        path: root,
+        snapshot: row.snapshot,
+        filePath: files[0].path,
+      });
+      pay.safeDownload(probe.url);
+      return createXpay(bridge, session.owner, identity, quote, {
+        path: root,
+        snapshot: row.snapshot,
+        files,
+        name: files.length === 1 ? files[0].name : row.title || '已选文件',
+      });
+    }
+    return createXpay(bridge, session.owner, identity, quote);
   }
   check(
     order || (friendUntil && (await activeFriend(bridge, session))),

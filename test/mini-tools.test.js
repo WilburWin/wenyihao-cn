@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DownloadBridge } from '../worker/downloads.js';
-import { sign, reconcileSandbox, productFor } from '../worker/mini-xpay.js';
+import { sign, reconcileXpay, productFor } from '../worker/mini-xpay.js';
 import { createHash, createHmac } from 'node:crypto';
 import { prepareTask } from '../public/tools/download-tasks.js';
 const hash = (s) => createHash('sha256').update(s).digest('hex');
@@ -43,6 +43,12 @@ function setup() {
     if (m.action === 'inventory')
       return { path: root, fileCount: 2, firstPath: files[0].path, snapshot: 'a'.repeat(64) };
     if (m.action === 'bundle-files') return { path: root, total: 2, files };
+    if (m.action === 'bundle-link') {
+      assert.equal(m.snapshot, 'a'.repeat(64));
+      assert.equal(m.path, root);
+      assert.ok(files.some((f) => f.path === m.filePath));
+      return { url: 'https://d.baidu.com/download' };
+    }
     if (m.action === 'link') return { url: 'https://d.baidu.com/download' };
     throw Error(m.action);
   };
@@ -239,24 +245,25 @@ test('xpay: both official HMAC examples match byte for byte', async () => {
   );
 });
 const mac = (key, text) => createHmac('sha256', key).update(text).digest('hex');
-async function sandbox(t) {
+async function sandbox(t, live = false) {
   const ctx = setup(),
     { run, bridge, rows } = ctx;
   const appid = 'wx932feed8ee8a8bb3',
     openid = 'wx-fixture',
-    key = 'fake-test-key';
+    key = live ? 'fake-live-key' : 'fake-test-key';
   Object.assign(bridge.env, {
     WX_MINI_APP_ID: appid,
     WX_MINI_APP_SECRET: 'fixture',
     WX_XPAY_OFFER_ID: '1450779993',
-    WX_XPAY_SANDBOX_APP_KEY: key,
+    WX_XPAY_SANDBOX_APP_KEY: 'fake-test-key',
+    ...(live ? { WX_XPAY_LIVE_ENABLED: 'true', WX_XPAY_LIVE_APP_KEY: key } : {}),
     WX_XPAY_PUSH_TOKEN: 'test-token',
   });
   rows.get('mini:session:' + hash(token)).owner = hash(appid + ':' + openid);
   const calls = [],
     order = {
       status: 2,
-      env_type: 2,
+      env_type: live ? 1 : 2,
       order_type: 0,
       order_fee: 50,
       paid_fee: 50,
@@ -277,7 +284,7 @@ async function sandbox(t) {
     assert.equal(u.searchParams.get('pay_sig'), mac(key, u.pathname + '&' + opts.body));
     assert.equal(u.searchParams.get('access_token'), 'fixture-access');
     const body = JSON.parse(opts.body);
-    assert.equal(body.env, 1);
+    assert.equal(body.env, live ? 0 : 1);
     calls.push(u.pathname);
     if (u.pathname === '/xpay/query_order') {
       assert.equal(body.openid, openid);
@@ -287,8 +294,9 @@ async function sandbox(t) {
     return Response.json({ errcode: 0 });
   });
   const { shareId } = await run('import', { link: 'https://pan.baidu.com/s/1AbCd', code: 'tEsT' });
-  const input = { env: 1, shareId, fileIds: [0], loginCode: 'fresh-login', expectedCents: 50 };
-  const create = (extra = {}, status = 200) => run('sandbox-order', { ...input, ...extra }, status);
+  const input = { env: live ? 0 : 1, shareId, fileIds: [0], loginCode: 'fresh-login', expectedCents: 50 };
+  const create = (extra = {}, status = 200) =>
+    run(live ? 'live-order' : 'sandbox-order', { ...input, ...extra }, status);
   const timestamp = String(Math.floor(Date.now() / 1000)),
     nonce = '12345678';
   const signature = createHash('sha1')
@@ -380,7 +388,7 @@ test('xpay: scheduled recovery works without client callback and never accepts a
   const {
     order: { id },
   } = await create();
-  await reconcileSandbox(bridge);
+  await reconcileXpay(bridge);
   assert.equal((await run('orders')).orders[0].status, 'tested');
   assert.equal(rows.has('xpay:test:queue:' + id), false);
   delete bridge.env.WX_XPAY_SANDBOX_APP_KEY;
@@ -406,4 +414,150 @@ test('xpay: five live product IDs are isolated from all test orders', async (t) 
   assert.equal(quote.sandboxProductId, 'cmd_050');
   const { payData } = await create({ productId: 'dj0' });
   assert.equal(JSON.parse(payData.signData).productId, quote.sandboxProductId);
+});
+
+test('live: exact signature and selection, one charge intent and one 24h task, refund revokes a synced ticket', async (t) => {
+  const { run, create, input, order, rows, get, push, calls } = await sandbox(t, true);
+  const quote = await run('quote', input);
+  assert.equal(quote.live, true);
+  assert.equal(quote.sandbox, false);
+  await run('sandbox-order', { ...input, env: 1 }, 503);
+  await create({ env: 1 }, 400);
+  await create({ expectedCents: 100 }, 409);
+  await create({ loginCode: 'switch' }, 401);
+  const attempts = await Promise.all([create(), create()]);
+  assert.equal(attempts.filter((r) => !!r.payData).length, 1);
+  const {
+    order: { id },
+    payData: p,
+  } = attempts.find((r) => r.payData);
+  assert.ok(attempts.every((r) => r.order.id === id));
+  assert.match(id, /^XP[a-f0-9]{30}$/);
+  assert.deepEqual(JSON.parse(p.signData), {
+    offerId: '1450779993',
+    buyQuantity: 1,
+    env: 0,
+    currencyType: 'CNY',
+    productId: 'dj0',
+    goodsPrice: 50,
+    outTradeNo: id,
+    attach: id,
+  });
+  assert.equal(p.paySig, mac('fake-live-key', 'requestVirtualPayment&' + p.signData));
+  assert.equal(p.signature, mac('session-fixture', p.signData));
+  await run('task', { orderId: id, fileIds: [0] }, 403);
+  const msg = {
+    Event: 'xpay_goods_deliver_notify',
+    OpenId: 'wx-fixture',
+    OutTradeNo: id,
+    Env: 0,
+    WeChatPayInfo: { MchOrderNo: order.wx_order_id },
+    GoodsInfo: { Quantity: 1, ProductId: 'dj0', ActualPrice: 50, Attach: id },
+  };
+  const notify = async (change = {}) =>
+    (await (await push(JSON.stringify({ ...msg, ...change }))).json()).ErrCode;
+  assert.equal(await notify({ Env: 1 }), 1);
+  assert.equal(calls.length, 0);
+  order.status = 1;
+  assert.equal(await notify(), 1);
+  assert.equal((await run('tasks')).list.length, 0);
+  order.status = 2;
+  assert.equal(await notify(), 0);
+  assert.equal(await notify(), 0);
+  const paid = (await run('detail', { id })).order;
+  assert.equal(paid.retryUntil, order.paid_time * 1000 + 86400000);
+  assert.equal(paid.status, 'paid');
+  assert.equal((await create()).existing, true);
+  const tasks = (await run('tasks')).list;
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].id, paid.taskId);
+  const purchased = await run('files', { orderId: id, page: 1 });
+  assert.deepEqual(
+    purchased.files.map((f) => f.path),
+    [files[0].path],
+  );
+  await run('task', { orderId: id, fileIds: [1] }, 400);
+  await run('regenerate', { id: paid.taskId });
+  const pair = await run('pair');
+  await run('sync', { id: paid.taskId, code: pair.code });
+  const { task, files: list } = await run('poll', pair);
+  assert.equal(prepareTask(task, list, origin).entries.length, 1);
+  assert.equal(task.expiresAt, paid.retryUntil);
+  assert.equal((await get(task, files[1])).status, 403);
+  assert.equal((await get(task, files[0])).status, 302);
+  assert.ok(!rows.has('order:' + id));
+  assert.doesNotMatch(JSON.stringify((await run('orders')).orders), /openid|fixture|session_key|snapshot/);
+  order.status = 8;
+  assert.equal(
+    await notify({ Event: 'xpay_refund_notify', RetCode: 0, MchOrderId: id, WxOrderId: order.wx_order_id }),
+    0,
+  );
+  assert.equal((await get(task, files[0])).status, 410);
+  assert.equal((await run('tasks')).list.length, 0);
+  await run('files', { orderId: id, page: 1 }, 403);
+  assert.equal((await run('detail', { id })).order.status, 'refunded');
+});
+test('live: no entitlement on mismatched provider details or owner, even if client claims success', async (t) => {
+  const { run, create, order, rows } = await sandbox(t, true);
+  const {
+    order: { id },
+  } = await create();
+  for (const bad of [
+    { env_type: 2 },
+    { order_type: 1 },
+    { order_id: 'forged' },
+    { paid_fee: 49 },
+    { order_fee: 1 },
+    { openid: 'wrong' },
+    { paid_time: 1 },
+    { wx_order_id: '' },
+  ]) {
+    const original = { ...order };
+    Object.assign(order, bad);
+    await run('detail', { id, status: 'paid' }, 502);
+    for (const key of Object.keys(bad)) delete order[key];
+    Object.assign(order, original);
+  }
+  assert.equal((await run('tasks')).list.length, 0);
+  rows.get('mini:session:' + hash(token)).owner = 'another';
+  await run('detail', { id }, 404);
+  await run('files', { orderId: id, page: 1 }, 404);
+  assert.equal((await run('orders')).orders.length, 0);
+});
+test('live: recovery without callback, switching off checkout preserves purchases, partial refunds block downloads', async (t) => {
+  const { run, create, bridge, order, calls } = await sandbox(t, true);
+  const {
+    order: { id },
+  } = await create({ fileIds: [1, 0], expectedCents: 100 });
+  order.order_fee = order.paid_fee = 100;
+  bridge.env.WX_XPAY_LIVE_ENABLED = 'false';
+  await create({}, 503);
+  await reconcileXpay(bridge);
+  await reconcileXpay(bridge);
+  assert.equal(calls.filter((x) => x.endsWith('provide_goods')).length, 1);
+  assert.equal((await run('tasks')).list.length, 1);
+  const sub = await run('task', { orderId: id, fileIds: [1] });
+  const pair = await run('pair');
+  await run('sync', { id: sub.id, code: pair.code });
+  assert.deepEqual(
+    (await run('poll', pair)).files.map((f) => f.path),
+    [files[1].path],
+  );
+  order.left_fee = 70;
+  await reconcileXpay(bridge);
+  assert.equal((await run('tasks')).list.length, 0);
+});
+test('live: platform transaction cannot fund two selections and expiry never extends', async (t) => {
+  const { run, create, rows } = await sandbox(t, true);
+  const {
+    order: { id },
+  } = await create();
+  const paid = (await run('detail', { id })).order;
+  const other = await create({ fileIds: [1] });
+  await run('detail', { id: other.order.id }, 409);
+  const record = rows.get('xpay:live:order:' + id);
+  record.retryUntil = Date.now() - 1;
+  await run('files', { orderId: id, page: 1 }, 403);
+  await run('regenerate', { id: paid.taskId }, 403);
+  assert.equal((await run('tasks')).list.length, 0);
 });
