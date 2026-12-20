@@ -417,7 +417,7 @@ test('xpay: operator catalog cannot accept arbitrary products, secrets, amounts 
     assert.equal(body.upload_item.length, 1);
     const item = body.upload_item[0];
     items.push([item.id, item.price]);
-    assert.equal(item.item_url, 'https://wenyihao.cn/tools/cmd-service.png');
+    assert.equal(item.item_url, 'https://wenyihao.cn/tools/cmd-service-200.png');
     return Response.json({ errcode: 0 });
   });
   for (const amount of [50, 100, 200, 300, 500]) assert.equal((await post(amount)).status, 200);

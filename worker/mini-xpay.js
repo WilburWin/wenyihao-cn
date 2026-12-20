@@ -382,7 +382,7 @@ export async function sandboxCatalog(bridge, action) {
         name: '易下载' + title + '测试',
         price: cents,
         remark: '微信沙箱测试道具，验证文件任务服务流程，不提供正式下载权益。',
-        item_url: 'https://wenyihao.cn/tools/cmd-service.png',
+        item_url: 'https://wenyihao.cn/tools/cmd-service-200.png',
       },
     ],
     env: sandbox,
