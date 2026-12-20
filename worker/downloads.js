@@ -1,4 +1,5 @@
 // Metadata-only bridge. This service must never fetch or relay file contents.
+import {sandboxPush,reconcileSandbox,sandboxCatalog} from './mini-xpay.js';
 import {miniRequest} from './mini-tools.js';
 import {ToolPayments} from './tool-payments.js';
 import {issueDownloadTask,readDownloadTask} from './download-tasks.js';
@@ -117,6 +118,14 @@ export class DownloadBridge{
   }
   async fetch(request){
     const path=new URL(request.url).pathname;
+    if(path.startsWith('/api/tools/mini/xpay-catalog/')){
+      const key=this.env.WX_XPAY_SETUP_TOKEN;
+      if(request.method!=='POST'||!key||key.length<32||!await equalSecret(request.headers.get('Authorization'),'Bearer '+key))return reply({message:'Not found'},404);
+      if(!await this.allow('xpay:test:catalog',100))return reply({message:'操作频繁。'},429);
+      try{return reply(await sandboxCatalog(this,path.split('/').at(-1)));}
+      catch(e){return reply({message:e.status?e.message:'沙箱道具服务异常。'},e.status||502);}
+    }
+    if(path==='/api/tools/mini/xpay-notify')return sandboxPush(this,request);
     if(path.startsWith('/api/tools/mini/'))return miniRequest(this,request);
     if(path.startsWith('/api/tools/friend-codes/'))return this.manageCodes(request);
     if(path.startsWith('/api/tools/feedback/'))return new ToolFeedback({storage:this.ctx.storage,env:this.env}).handle(request);
@@ -211,7 +220,7 @@ export class DownloadBridge{
   }
   async alarm(){
     // Keep payment recovery running when the buyer closes the browser.
-    try{await this.payments().reconcile();}finally{
+    try{await this.payments().reconcile();await reconcileSandbox(this);}finally{
       for(const [key,row]of await this.ctx.storage.list())if(row.until<Date.now())await this.ctx.storage.delete(key);
       if((await this.ctx.storage.list({limit:1})).size){const alarm=await this.ctx.storage.getAlarm?.();if(!alarm||alarm>Date.now()+3600000)await this.ctx.storage.setAlarm(Date.now()+3600000);}
     }

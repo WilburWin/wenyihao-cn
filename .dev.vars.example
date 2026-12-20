@@ -5,3 +5,7 @@
 # WeChat mini program: use Worker secrets for production, never ship AppSecret to the client.
 WX_MINI_APP_ID=""
 WX_MINI_APP_SECRET=""
+# WeChat test goods only. Never use a production key here.
+WX_XPAY_OFFER_ID="1450779993"
+WX_XPAY_SANDBOX_APP_KEY=""
+WX_XPAY_PUSH_TOKEN=""

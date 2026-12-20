@@ -1,3 +1,4 @@
+import { sandboxReady, createSandbox, sandboxOrders, sandboxDetail, isSandboxId } from './mini-xpay.js';
 import qrcode from 'qrcode-generator';
 import { issueDownloadTask } from './download-tasks.js';
 import { filePackage, sharePrice } from './tool-packages.js';
@@ -37,7 +38,7 @@ async function readBody(request) {
   check(body && typeof body === 'object' && !Array.isArray(body));
   return body;
 }
-async function login(env, storage, code) {
+async function exchange(env, code) {
   check(env.WX_MINI_APP_ID && env.WX_MINI_APP_SECRET, '请先在 Worker 配置微信小程序登录。', 503);
   check(typeof code === 'string' && code.length > 0 && code.length <= 256);
   const query = new URLSearchParams({
@@ -65,7 +66,14 @@ async function login(env, storage, code) {
     check(false, '微信登录未通过，请重新登录。' + suffix, 401);
   }
   check(typeof data.openid === 'string' && data.openid, '微信登录未返回用户标识，请重新登录。', 502);
-  const owner = await hash(env.WX_MINI_APP_ID + ':' + data.openid),
+  return {
+    owner: await hash(env.WX_MINI_APP_ID + ':' + data.openid),
+    openid: data.openid,
+    session_key: data.session_key,
+  };
+}
+async function login(env, storage, code) {
+  const { owner } = await exchange(env, code),
     token = random() + random(),
     until = Date.now() + 7 * day;
   await storage.put('mini:session:' + (await hash(token)), { owner, until });
@@ -181,9 +189,13 @@ async function processMini(bridge, request) {
   if (action === 'feedback') return internal('feedback/submit', body);
   if (action === 'recover') return internal('payments/recover', { id: body.id });
   if (action === 'orders') {
-    if (!fresh(await storage.get(base + 'buyer'))) return { orders: [] };
-    return internal('payments/session', { restore: true });
+    const tests = await sandboxOrders(storage, session.owner);
+    const { orders } = fresh(await storage.get(base + 'buyer'))
+      ? await internal('payments/session', { restore: true })
+      : { orders: [] };
+    return { orders: [...tests, ...orders].sort((a, b) => b.createdAt - a.createdAt) };
   }
+  if (action === 'detail' && isSandboxId(body.id)) return sandboxDetail(bridge, session.owner, body.id);
   if (action === 'detail') return { order: (await internal('payments/status', { id: body.id })).order };
   if (action === 'import') {
     check(await bridge.allow('mini:import:' + session.owner, 30), '解析次数较多，请稍后再试。', 429);
@@ -197,7 +209,8 @@ async function processMini(bridge, request) {
       '提取码应为四位字母或数字。',
     );
     let path;
-    if (friendUntil) {
+    const preview = !friendUntil && sandboxReady(env);
+    if (friendUntil || preview) {
       check(await bridge.allow('global', 2000), '今日服务额度已用完。', 429);
       ({ path } = await bridge.agent({ action: 'import', link: body.link, code: body.code }));
     } else {
@@ -224,6 +237,7 @@ async function processMini(bridge, request) {
       title,
       createdAt,
       path,
+      preview,
       friendId: friendUntil ? friendId : null,
       snapshot: info.snapshot,
       fileCount: info.fileCount,
@@ -278,9 +292,18 @@ async function processMini(bridge, request) {
     source = await storage.get(base + 'task:' + body.id);
     check(fresh(source), '任务已过期，请重新选文件。', 410);
   }
-  check(['files', 'quote', 'task', 'regenerate', 'sync'].includes(action), '未知操作。', 404);
+  check(
+    ['files', 'quote', 'sandbox-order', 'task', 'regenerate', 'sync'].includes(action),
+    '未知操作。',
+    404,
+  );
   const { shareId, orderId } = source;
-  if (action === 'task' || action === 'regenerate' || action === 'quote')
+  if (action === 'sandbox-order') {
+    check(sandboxReady(env), '微信虚拟支付沙箱未配置。', 503);
+    check(!orderId && body.env === 1 && valid(shareId), '仅支持沙箱环境。');
+    check(await bridge.allow('xpay:test:create:' + session.owner, 20), '沙箱下单频繁，请稍后再试。', 429);
+  }
+  if (['task', 'regenerate', 'quote', 'sandbox-order'].includes(action))
     check(await bridge.allow('mini:build:' + session.owner, 80), '请稍后再生成任务。', 429);
   let row,
     root,
@@ -312,6 +335,7 @@ async function processMini(bridge, request) {
     );
     check(
       friendUntil ||
+        (row.preview && sandboxReady(env)) ||
         (pay.cfg.enabled &&
           (await pay.allowed(
             new Request(url, { headers: { Cookie: (await storage.get(base + 'buyer'))?.cookie || '' } }),
@@ -332,6 +356,7 @@ async function processMini(bridge, request) {
       ...data,
       root: order?.kind === 'file' ? root.slice(0, root.lastIndexOf('/')) : root,
       authorized: !!(order || friendUntil),
+      sandbox: !order && !friendUntil && sandboxReady(env),
     };
   }
   if (action === 'sync') {
@@ -428,12 +453,25 @@ async function processMini(bridge, request) {
     if (offset >= data.total || files.length === ids.length) break;
   }
   check(ids.length === files.length && Number.isSafeInteger(size), '请重新选择文件。');
-  if (action === 'quote')
-    return {
+  if (action === 'quote' || action === 'sandbox-order') {
+    const quote = {
       amountCents: files.length === 1 ? filePackage.priceCents : sharePrice(size),
       fileCount: files.length,
       size,
     };
+    if (action === 'quote') return { ...quote, sandbox: !order && !friendUntil && sandboxReady(env) };
+    check(!friendUntil && !row.friendId, '已授权的文件无需购买。', 409);
+    check(body.expectedCents === quote.amountCents, '价格已变化，请重新核价。', 409);
+    const identity = await exchange(env, body.loginCode);
+    const latest = await storage.get(sessionKey);
+    check(
+      fresh(latest) && identity.owner === session.owner && latest.owner === session.owner,
+      '请使用原微信账号重新登录。',
+      401,
+    );
+    check(fresh(row) && !(await activeFriend(bridge, latest)), '请重新核对文件及访问权限。', 409);
+    return createSandbox(bridge, session.owner, identity, quote);
+  }
   check(
     order || (friendUntil && (await activeFriend(bridge, session))),
     '请先验证朋友码或恢复已购订单。',

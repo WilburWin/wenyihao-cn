@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DownloadBridge } from '../worker/downloads.js';
-import { createHash } from 'node:crypto';
+import { sign, reconcileSandbox } from '../worker/mini-xpay.js';
+import { createHash, createHmac } from 'node:crypto';
 import { prepareTask } from '../public/tools/download-tasks.js';
 const hash = (s) => createHash('sha256').update(s).digest('hex');
 const root = '/链接导入/share-123456abcdef',
@@ -224,4 +225,207 @@ test('mini: workerd-compatible login does not follow redirects or leak upstream 
   assert.match(denied.message, /40029/);
   assert.doesNotMatch(JSON.stringify(denied), /fixture-secret/);
   assert.deepEqual(modes, Array(4).fill('manual'));
+});
+
+test('xpay: both official HMAC examples match byte for byte', async () => {
+  const body = '{"openid": "xxx", "user_ip": "127.0.0.1", "env": 0}';
+  assert.equal(
+    await sign('12345', '/xpay/query_user_balance&' + body),
+    'c37809f27c6d7fd1837ad2500a04512b66b34fd793a39a385fade56dca89a4b5',
+  );
+  assert.equal(
+    await sign('9hAb/NEYUlkaMBEsmFgzig==', body),
+    '089d9e8dc5d308977360c4b79ec600a93d736802802a807d634192328032f6c7',
+  );
+});
+const mac = (key, text) => createHmac('sha256', key).update(text).digest('hex');
+async function sandbox(t) {
+  const ctx = setup(),
+    { run, bridge, rows } = ctx;
+  const appid = 'wx932feed8ee8a8bb3',
+    openid = 'wx-fixture',
+    key = 'fake-test-key';
+  Object.assign(bridge.env, {
+    WX_MINI_APP_ID: appid,
+    WX_MINI_APP_SECRET: 'fixture',
+    WX_XPAY_OFFER_ID: '1450779993',
+    WX_XPAY_SANDBOX_APP_KEY: key,
+    WX_XPAY_PUSH_TOKEN: 'test-token',
+  });
+  rows.get('mini:session:' + hash(token)).owner = hash(appid + ':' + openid);
+  const calls = [],
+    order = {
+      status: 2,
+      env_type: 2,
+      order_type: 0,
+      order_fee: 50,
+      paid_fee: 50,
+      paid_time: Math.floor(Date.now() / 1000),
+      wx_order_id: 'wx-test-order',
+    };
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    const u = new URL(url);
+    assert.equal(u.host, 'api.weixin.qq.com');
+    assert.equal(opts.redirect, 'manual');
+    if (u.pathname === '/sns/jscode2session')
+      return Response.json({
+        openid: u.searchParams.get('js_code') === 'switch' ? 'other' : openid,
+        session_key: 'session-fixture',
+      });
+    if (u.pathname === '/cgi-bin/stable_token')
+      return Response.json({ access_token: 'fixture-access', expires_in: 7200 });
+    assert.equal(u.searchParams.get('pay_sig'), mac(key, u.pathname + '&' + opts.body));
+    assert.equal(u.searchParams.get('access_token'), 'fixture-access');
+    const body = JSON.parse(opts.body);
+    assert.equal(body.env, 1);
+    calls.push(u.pathname);
+    if (u.pathname === '/xpay/query_order') {
+      assert.equal(body.openid, openid);
+      return Response.json({ errcode: 0, order: { order_id: body.order_id, ...order } });
+    }
+    assert.equal(u.pathname, '/xpay/notify_provide_goods');
+    return Response.json({ errcode: 0 });
+  });
+  const { shareId } = await run('import', { link: 'https://pan.baidu.com/s/1AbCd', code: 'tEsT' });
+  const input = { env: 1, shareId, fileIds: [0], loginCode: 'fresh-login', expectedCents: 50 };
+  const create = (extra = {}, status = 200) => run('sandbox-order', { ...input, ...extra }, status);
+  const timestamp = String(Math.floor(Date.now() / 1000)),
+    nonce = '12345678';
+  const signature = createHash('sha1')
+    .update(['test-token', timestamp, nonce].sort().join(''))
+    .digest('hex');
+  const push = (body, auth = signature) =>
+    bridge.fetch(
+      new Request(
+        origin +
+          '/api/tools/mini/xpay-notify?' +
+          new URLSearchParams({ timestamp, nonce, signature: auth, echostr: 'ok' }),
+        body ? { method: 'POST', body } : {},
+      ),
+    );
+  return { ...ctx, order, create, input, calls, push };
+}
+test('xpay: fresh account, signed amount, unique test receipts, no real grants', async (t) => {
+  const { create, run, input, rows, order, calls } = await sandbox(t);
+  await create({ env: 0 }, 400);
+  await create({ expectedCents: 1 }, 409);
+  await create({ loginCode: 'switch' }, 401);
+  const {
+    order: { id },
+    payData: p,
+  } = await create({ goodsPrice: 1, productId: 'forged' });
+  const data = JSON.parse(p.signData);
+  assert.match(id, /^XS[a-f0-9]{30}$/);
+  assert.equal(data.outTradeNo, id);
+  assert.equal(data.goodsPrice, 50);
+  assert.equal(data.productId, 'cmd_050');
+  assert.equal(data.env, 1);
+  assert.equal(p.paySig, mac('fake-test-key', 'requestVirtualPayment&' + p.signData));
+  assert.equal(p.signature, mac('session-fixture', p.signData));
+  const detail = async (status = 200) => run('detail', { id }, status);
+  order.env_type = 1;
+  await detail(502);
+  order.env_type = 2;
+  order.paid_fee = 49;
+  await detail(502);
+  order.paid_fee = 50;
+  order.status = 1;
+  assert.equal((await detail()).order.status, 'pending');
+  order.status = 2;
+  assert.equal((await detail()).order.status, 'tested');
+  await detail();
+  assert.equal(calls.filter((x) => x.endsWith('provide_goods')).length, 1);
+  const list = await run('orders');
+  assert.equal(list.orders[0].status, 'tested');
+  assert.doesNotMatch(JSON.stringify(list), /fixture|openid|session_key/);
+  assert.equal((await run('tasks')).list.length, 0);
+  await run('task', input, 403);
+  assert.ok(!rows.has('order:' + id));
+  const next = await create();
+  assert.notEqual(next.order.id, id);
+  await run('detail', { id: next.order.id }, 409);
+  rows.get('mini:session:' + hash(token)).owner = 'other';
+  await detail(404);
+});
+test('xpay: validate push, confirm via query, deduplicate delivery, reconcile refund', async (t) => {
+  const { create, push, order, calls, run } = await sandbox(t);
+  const {
+    order: { id },
+  } = await create();
+  assert.equal((await push(null, 'bad')).status, 403);
+  assert.equal(await (await push()).text(), 'ok');
+  const msg = `<xml><Event><![CDATA[xpay_goods_deliver_notify]]></Event><OutTradeNo>${id}</OutTradeNo><OpenId>wx-fixture</OpenId><Env>1</Env><WeChatPayInfo><MchOrderNo>wx-test-order</MchOrderNo></WeChatPayInfo><GoodsInfo><Quantity>1</Quantity><ProductId>cmd_050</ProductId><ActualPrice>50</ActualPrice><Attach>${id}</Attach></GoodsInfo></xml>`;
+  assert.match(await (await push(msg.replace('cmd_050', 'other'))).text(), /<ErrCode>1/);
+  assert.equal(calls.length, 0);
+  order.status = 1;
+  assert.match(await (await push(msg)).text(), /<ErrCode>1/);
+  order.status = 2;
+  for (let i = 0; i < 2; i++) assert.match(await (await push(msg)).text(), /<ErrCode>0/);
+  assert.deepEqual(calls, ['/xpay/query_order', '/xpay/query_order']);
+  order.status = 8;
+  const refund = await push(
+    JSON.stringify({
+      Event: 'xpay_refund_notify',
+      MchOrderId: id,
+      OpenId: 'wx-fixture',
+      RetCode: 0,
+      WxOrderId: 'wx-test-order',
+    }),
+  );
+  assert.equal((await refund.json()).ErrCode, 0);
+  assert.equal((await run('detail', { id })).order.status, 'refunded');
+});
+test('xpay: scheduled recovery works without client callback and never accepts a real environment', async (t) => {
+  const { create, bridge, run, rows } = await sandbox(t);
+  const {
+    order: { id },
+  } = await create();
+  await reconcileSandbox(bridge);
+  assert.equal((await run('orders')).orders[0].status, 'tested');
+  assert.equal(rows.has('xpay:test:queue:' + id), false);
+  delete bridge.env.WX_XPAY_SANDBOX_APP_KEY;
+  await create({}, 503);
+});
+
+test('xpay: operator catalog cannot accept arbitrary products, secrets, amounts or URLs', async (t) => {
+  const { bridge } = setup();
+  const key = 'x'.repeat(48);
+  const post = (action, auth = key) =>
+    bridge.fetch(
+      new Request(origin + '/api/tools/mini/xpay-catalog/' + action, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + auth },
+        body: JSON.stringify({ env: 0, price: 1, item_url: 'https://invalid.example' }),
+      }),
+    );
+  assert.equal((await post('100')).status, 404);
+  Object.assign(bridge.env, {
+    WX_MINI_APP_ID: 'wx932feed8ee8a8bb3',
+    WX_MINI_APP_SECRET: 'fixture',
+    WX_XPAY_OFFER_ID: '1450779993',
+    WX_XPAY_SANDBOX_APP_KEY: 'fixture',
+    WX_XPAY_SETUP_TOKEN: key,
+  });
+  assert.equal((await post('100', 'wrong')).status, 404);
+  assert.equal((await post('10')).status, 400);
+  const items = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.includes('/cgi-bin/stable_token'))
+      return Response.json({ access_token: 'token', expires_in: 7200 });
+    const body = JSON.parse(options.body);
+    assert.equal(body.env, 1);
+    assert.equal(body.upload_item.length, 1);
+    const item = body.upload_item[0];
+    items.push([item.id, item.price]);
+    assert.equal(item.item_url, 'https://wenyihao.cn/tools/cmd-service.png');
+    return Response.json({ errcode: 0 });
+  });
+  for (const amount of [50, 100, 200, 300, 500]) assert.equal((await post(amount)).status, 200);
+  assert.deepEqual(items, [
+    ['cmd_050', 50],
+    ['cmd_100', 100],
+    ['cmd_200', 200],
+    ['cmd_300', 300],
+    ['cmd_500', 500],
+  ]);
 });
