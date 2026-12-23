@@ -1,7 +1,7 @@
 import {parseBaiduShare} from './baidu-share.js';
-import {importShare} from './downloads.js?v=wxpages1';
-import {setBusy} from './workspace.js';
-import './feedback.js';
+import {importShare} from './downloads.js?v=wxonly1';
+import {setBusy} from './workspace.js?v=wxonly1';
+import './feedback.js?v=wxonly1';
 import './tutorial.js';
 
 const $=id=>document.getElementById(id);

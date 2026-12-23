@@ -118,7 +118,6 @@ a{text-decoration:none}a:hover{text-decoration:underline;text-underline-offset:4
 #mini-sync::backdrop{background:#102c2370}#mini-sync form{float:right}#mini-sync p{font-size:14px;line-height:1.7;overflow-wrap:anywhere;margin:14px auto}#mini-sync img{image-rendering:pixelated}#mini-message{font-weight:600;color:var(--accent)}
 @media(max-width:700px){#mini-pair{display:none}}
 #payment-checkout .result-actions:has(#wx-order:not([hidden])){display:flex;flex-wrap:wrap;gap:10px}
-#payment-checkout #wx-order:not([hidden])~#create-order{background:var(--paper);color:var(--accent);border:1px solid var(--line)}
 #wx-checkout{width:min(400px,92vw);max-height:92dvh;padding:24px 26px;border:1px solid var(--line);border-radius:18px;color:var(--ink);text-align:center;font-size:14px}
 #wx-checkout::backdrop{background:#102c2370}
 #wx-title{font-size:18px;margin:0}

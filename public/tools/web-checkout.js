@@ -108,7 +108,7 @@ async function poll(flow) {
   } catch (error) {
     if (current !== flow) return;
     if ([400, 401, 403, 404, 410].includes(error.status))
-      return fail(error.message + ' 已付款可在易下载「下载任务」中扫码同步。');
+      return fail(error.message + ' 已付款可在「异号工具箱」「下载任务」中扫码同步。');
     message.textContent = flow.reader ? '已付款，正在重新读取清单，请勿重复支付。' :
       '暂时无法确认，正在重试。若已付款，请勿重复支付。';
   }
@@ -163,7 +163,7 @@ export async function openWebCheckout(quote, version) {
   if (modal.open) return;
   reset();
   close.disabled = true;
-  $('wx-title').textContent=version==='trial'?'体验版 · 真实支付':'微信扫码支付';
+  $('wx-title').textContent=version==='trial'?'异号工具箱 · 体验版真实支付':'异号工具箱 · 微信扫码支付';
   const flow = (current = {});
   $('wx-amount').textContent = '¥' + (quote.priceCents / 100).toFixed(2);
   $('wx-count').textContent = quote.fileCount + ' 个文件 · 24 小时下载权限';

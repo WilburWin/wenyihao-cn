@@ -321,7 +321,7 @@ export class ToolPayments{
         if(!fresh||!['paid','fulfilled'].includes(fresh.status)||fresh.refund||fresh.paidAt+DAY<=this.now())throw failure('原订单当前不可下载。',403);
         return new Response(null,{status:302,headers:{Location:this.safeDownload(data.url),'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
       }
-      if(action==='config'&&request.method==='GET')return json({...(webVersion(this.env)?{wechat:webVersion(this.env)}:{}),enabled:this.cfg.enabled,configured:this.cfg.configured,sandbox:this.cfg.sandbox,mobileMode:this.cfg.mobileMode,priceCents:PRICE,sharePricing:[{maxBytes:50e9,priceCents:100},{maxBytes:500e9,priceCents:200},{maxBytes:1000e9,priceCents:300},{maxBytes:null,priceCents:500}],message:this.cfg.enabled?'按文件 0.50 元，按分享链接 1–5 元。':'支付宝收款尚未开通，朋友访问码仍可使用。'});
+      if(action==='config'&&request.method==='GET')return json({...(webVersion(this.env)?{wechat:webVersion(this.env)}:{}),enabled:this.cfg.enabled,configured:this.cfg.configured,sandbox:this.cfg.sandbox,mobileMode:this.cfg.mobileMode,priceCents:PRICE,sharePricing:[{maxBytes:50e9,priceCents:100},{maxBytes:500e9,priceCents:200},{maxBytes:1000e9,priceCents:300},{maxBytes:null,priceCents:500}],message:this.cfg.enabled?'按文件 0.50 元，按分享链接 1–5 元。':'请使用微信小程序「异号工具箱」，朋友访问码仍可使用。'});
       if(action==='notify')return await this.notify(request);
       if(action.startsWith('admin/')){if(!this.cfg.configured)throw failure('支付配置尚未完成。',503);return await this.admin(request,action);}
       if(action==='checkout'&&request.method==='GET'){
@@ -336,7 +336,7 @@ export class ToolPayments{
         return new Response('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>正在前往支付宝</title><p>正在前往支付宝…</p><p>若未自动跳转，请点击下方按钮；请勿重复创建订单。</p>'+form+'</html>',{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action "+targets+' '+this.cfg.origin}});
       }
       const webAccess=webVersion(this.env)&&['session','quote'].includes(action);
-      if(!webAccess&&(!this.cfg.configured||(!this.cfg.enabled&&!['session','recover','status','download','files','task','delete'].includes(action))))throw failure('支付宝收款尚未开通，暂不接受付款。',503);
+      if(!webAccess&&(!this.cfg.configured||(!this.cfg.enabled&&!['session','recover','status','download','files','task','delete'].includes(action))))throw failure('该收款渠道已关闭，请使用微信小程序「异号工具箱」。',503);
       if(new URL(request.url).origin!==this.cfg.origin||request.headers.get('Origin')!==this.cfg.origin)throw failure('来源验证失败。',403);
       if(request.method!=='POST')throw failure('请使用 POST。',405);
       const body=JSON.parse(await boundedText(request,action==='quote'?65536:2048)||'{}');

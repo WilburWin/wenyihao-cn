@@ -3,7 +3,7 @@ const busyReasons=new Set();
 export const audience=()=>document.body.dataset.audience;
 export const workspace=()=>document.body.dataset.workspace||'import';
 export function syncCheckout(){
-  const friend=audience()==='friend'&&document.body.dataset.friendVerified==='true'&&document.body.dataset.checkoutOrigin!=='order';
+  const friend=audience()==='friend'&&document.body.dataset.friendVerified==='true';
   for(const el of document.querySelectorAll('[data-paid-copy]'))el.hidden=friend;
   for(const el of document.querySelectorAll('[data-friend-copy]'))el.hidden=!friend;
   $('friend-checkout').hidden=!friend||$('library-content').hidden;
@@ -13,7 +13,7 @@ export function setFriendVerified(value){
   $('friend-strip').hidden=!value;$('friend-toggle').textContent=value?'朋友模式':'朋友入口';
   const friend=value&&audience()==='friend';
   $('files-tab-label').textContent=friend?'选择文件':'选文件并支付';
-  if(document.body.dataset.checkoutOrigin!=='order')$('library-title').textContent=friend?'选择文件':'选文件并支付';
+  $('library-title').textContent=friend?'选择文件':'选文件并支付';
   syncCheckout();
 }
 export function setAudience(value,{silent=false}={}){
@@ -40,19 +40,19 @@ export function showWorkspace(value){
 export function showTask(value){
   if(value==='payment'){
     closeTask();$('payment-checkout').hidden=false;$('file-checkout').hidden=false;
-    const order=document.body.dataset.checkoutOrigin==='order';$('file-browser').hidden=order;syncCheckout();
-    $('files-empty').hidden=order||!$('library-content').hidden;
-    $('library-title').textContent=order?'订单与支付':audience()==='friend'?'选择文件':'选文件并支付';
+    $('file-browser').hidden=false;syncCheckout();
+    $('files-empty').hidden=!$('library-content').hidden;
+    $('library-title').textContent=audience()==='friend'?'选择文件':'选文件并支付';
     showWorkspace('files');return;
   }
   if(value==='download'){closeTask();$('download-empty').hidden=true;$('download-detail').hidden=false;showWorkspace('download');return;}
-  const dialog=$('task-dialog');$('order-files').hidden=value!=='order-files';$('share-detail').hidden=value!=='share';
-  if(value==='share')$('share-detail').append($('share-result'));else restoreShare();
-  $('task-heading').textContent=value==='share'?'分享详情':'重新选择文件';
+  const dialog=$('task-dialog');
+  $('share-detail').hidden=false;$('share-detail').append($('share-result'));
+  $('task-heading').textContent='分享详情';
   if(!dialog.open)dialog.showModal();dialog.scrollTop=0;
 }
 function restoreShare(){if($('share-detail').contains($('share-result')))document.querySelector('.import-guide').insertBefore($('share-result'),document.querySelector('.guide-foot'));}
-export function closeTask(){if($('task-dialog').open)$('task-dialog').close();$('order-files').hidden=true;$('share-detail').hidden=true;restoreShare();}
+export function closeTask(){if($('task-dialog').open)$('task-dialog').close();$('share-detail').hidden=true;restoreShare();}
 export function visibleRows(){return 12;}
 export function openFriend(){const verified=document.body.dataset.friendVerified==='true';$('library-unlock').hidden=verified;$('friend-unlocked').hidden=!verified;if(!$('friend-dialog').open)$('friend-dialog').showModal();(verified?$('friend-continue'):$('access-code')).focus();}
 for(const button of document.querySelectorAll('[data-friend-open]'))button.addEventListener('click',openFriend);

@@ -578,6 +578,8 @@ async function checkout(t, version = 'trial') {
   const ctx = await sandbox(t, true);
   const { bridge } = ctx;
   bridge.env.WX_XPAY_WEB_VERSION = version;
+  bridge.env.TOOLS_PAYMENT_ENABLED = 'false';
+  bridge.env.TOOLS_PAYMENT_MOBILE_ENABLED = 'false';
   // No dependency on an Alipay signing key or a running Alipay merchant account.
   delete bridge.env.ALIPAY_PRIVATE_KEY;
   const original = bridge.agent;
@@ -620,6 +622,19 @@ async function checkout(t, version = 'trial') {
     );
   return { ...ctx, send, code, web, submit };
 }
+test('web checkout: retiring Alipay blocks both cashiers without disabling WeChat quotes', async (t) => {
+  const { bridge, send } = await checkout(t);
+  // Even when old merchant credentials remain provisioned.
+  bridge.env.ALIPAY_PRIVATE_KEY = 'fixture';
+  const base = origin + '/api/tools/payments/';
+  const config = await (await bridge.fetch(new Request(base + 'config'))).json();
+  assert.equal(config.enabled, false);
+  assert.equal(config.mobileMode, 'disabled');
+  assert.equal(config.wechat, 'trial');
+  assert.match(config.message, /异号工具箱/);
+  for (const mobile of [false, true]) await send('payments/order', { mobile }, 503);
+  assert.equal((await bridge.fetch(new Request(base + 'checkout'))).status, 503);
+});
 test('web checkout: immutable quote, first scanner and original browser only, automatic delivery, revocation', async (t) => {
   const { send, code, web, submit, run, rows, get, order } = await checkout(t);
   const other = sandboxBuyer().cookie;
