@@ -1,4 +1,4 @@
-import {initPayments,choosePaidSelection,clearPaymentSelection,startPaidSession,copyOrderId,reselectPaidOrder} from './payments.js';
+import {initPayments,choosePaidSelection,clearPaymentSelection,startPaidSession,copyOrderId,reselectPaidOrder} from './payments.js?v=wxtrial2';
 import {audience,setAudience,setFriendVerified,showWorkspace,showTask,closeTask,visibleRows,setBusy,workspace,openFriend,syncCheckout} from './workspace.js';
 import {prepareTask,saveTask} from './download-tasks.js';
 import {isSelected,selectionState,setSelection} from './file-selection.js';

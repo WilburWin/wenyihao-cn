@@ -1,5 +1,5 @@
 import {parseBaiduShare} from './baidu-share.js';
-import {importShare} from './downloads.js';
+import {importShare} from './downloads.js?v=wxtrial2';
 import {setBusy} from './workspace.js';
 import './feedback.js';
 import './tutorial.js';
