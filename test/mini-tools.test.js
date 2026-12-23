@@ -692,6 +692,7 @@ test('web checkout: immutable quote, first scanner and original browser only, au
 test('web checkout: expiry and cancellation prevent late payment, no automatic access on scan of owned files', async (t) => {
   const { send, code, web, submit, run, rows, bridge } = await checkout(t, 'release');
   const review = (qr) => run('web-review', { scene: qr.scene });
+  await code({ version: 'trial' }, 409);
   const a = await code();
   await review(a);
   await send('mini/web-cancel', { scene: a.scene });

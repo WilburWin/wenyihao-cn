@@ -2,12 +2,14 @@ import {initWebCheckout,openWebCheckout} from './web-checkout.js?v=wxonly1';
 import {showWorkspace,showTask,setBusy} from './workspace.js?v=wxonly1';
 const $=id=>document.getElementById(id);
 const mobileDevice=()=>/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-const trial=new URL(location.href).searchParams.get('wxpay')==='trial';
+const trialRequested=new URL(location.href).searchParams.get('wxpay')==='trial';
 const miniHelp='请在微信搜索「异号工具箱」小程序，粘贴原链接、选择文件并付款。付款后在电脑点击「扫码同步」，用小程序「下载任务」里的「同步到电脑」扫码。';
-const unavailable=()=>trial&&mobileDevice()?'微信扫码联调请在电脑浏览器打开此链接。':'下载服务未连接，请点击“重新连接服务”后重试。';
+const unavailable=()=>isTrial()&&mobileDevice()?'微信扫码联调请在电脑浏览器打开此链接。':'下载服务未连接，请点击“重新连接服务”后重试。';
 let version='',callbacks={},file=null,guestRequest=null;
-const canPreview=()=>trial?version==='trial'&&!mobileDevice():['trial','release'].includes(version);
-const canScan=()=>canPreview()&&!mobileDevice()&&(trial||version==='release');
+// A saved trial link follows the public checkout once the server switches to release.
+const isTrial=()=>version==='trial'&&trialRequested;
+const canPreview=()=>version==='release'||(version==='trial'&&(!trialRequested||!mobileDevice()));
+const canScan=()=>!mobileDevice()&&(version==='release'||isTrial());
 const money=value=>'¥'+(value/100).toFixed(2);
 const rootFor=path=>/^\/链接导入\/share-[a-f0-9]{12}(?=\/|$)/.exec(path||'')?.[0];
 const status=text=>{$('payment-status').textContent=text;};
@@ -52,7 +54,7 @@ export async function choosePaidSelection(path,rules){
   if(canScan()){
    $('wx-order').textContent='微信扫码支付 · '+money(quote.priceCents);
    $('wx-order').hidden=false;
-   status((trial?'体验版使用真实支付。':'')+'用微信扫一扫打开「异号工具箱」，核对电脑编号和金额。付款后本页自动显示下载任务。');
+   status((isTrial()?'体验版使用真实支付。':'')+'用微信扫一扫打开「异号工具箱」，核对电脑编号和金额。付款后本页自动显示下载任务。');
   }else{
    status('网页勾选仅用于估价，不会同步到小程序。'+miniHelp);
    $('paid-sync').hidden=mobileDevice();
@@ -88,9 +90,9 @@ export async function initPayments(options){
   }catch{version='';}
   $('guest-start').disabled=!canPreview();
   $('guest-start').textContent=canPreview()?'粘贴链接开始 →':'等待重新连接';
-  $('payment-config-retry').hidden=canPreview()||(trial&&mobileDevice());
+  $('payment-config-retry').hidden=canPreview()||(isTrial()&&mobileDevice());
   $('payment-availability').textContent=!canPreview()?unavailable()+' 朋友访问码仍可使用。':
-   canScan()?(trial?'微信扫码联调 · 异号工具箱体验版使用真实支付':'使用微信扫码打开「异号工具箱」完成支付。'):
+   canScan()?(isTrial()?'微信扫码联调 · 异号工具箱体验版使用真实支付':'使用微信扫码打开「异号工具箱」完成支付。'):
    '网页可预览文件和价格。'+miniHelp;
  };
  $('payment-config-retry').addEventListener('click',loadSettings);

@@ -1,4 +1,4 @@
-import {initPayments,choosePaidSelection,clearPaymentSelection,startPaidSession,copyOrderId} from './payments.js?v=wxonly1';
+import {initPayments,choosePaidSelection,clearPaymentSelection,startPaidSession,copyOrderId} from './payments.js?v=wxrelease1';
 import {audience,setAudience,setFriendVerified,showWorkspace,showTask,closeTask,visibleRows,setBusy,workspace,openFriend,syncCheckout} from './workspace.js?v=wxonly1';
 import {prepareTask,saveTask} from './download-tasks.js?v=wxpages1';
 import {isSelected,selectionState,setSelection} from './file-selection.js';
