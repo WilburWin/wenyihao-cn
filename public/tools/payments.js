@@ -1,4 +1,4 @@
-import {initWebCheckout,openWebCheckout} from './web-checkout.js';
+import {initWebCheckout,openWebCheckout} from './web-checkout.js?v=wxpages1';
 import {showWorkspace,showTask,visibleRows,setBusy,workspace} from './workspace.js';
 import {chooseOrderFiles,clearOrderFiles} from './order-files.js';
 const $=id=>document.getElementById(id);
@@ -8,7 +8,7 @@ const wechatOnly=new URL(location.href).searchParams.get('wxpay')==='trial';
 const wechatAvailable=()=>!mobileDevice()&&(wechatOnly?settings.wechat==='trial':settings.wechat==='release');
 const alipayAvailable=()=>!wechatOnly&&settings.enabled;
 const trialUnavailable=()=>mobileDevice()?'微信扫码联调请在电脑浏览器打开此链接。':'微信体验版支付未连接，请点击“重新连接服务”后重试。';
-const canScan=chosen=>wechatAvailable()&&chosen?.rules&&chosen.quote?.fileCount>0&&chosen.quote.fileCount<=300;
+const canScan=chosen=>wechatAvailable()&&chosen?.rules&&chosen.quote?.fileCount>0&&chosen.quote.fileCount<=50000;
 const mobileTrial=new URL(location.href).searchParams.get('mobile_payment')==='try';
 let settings={enabled:false,configured:false},callbacks={},active=null,file=null,poll,busy=false,delivering=false;
 let orders=[],orderOffset=0,guestRequest=null,restoring=false,recovering=false;
@@ -25,7 +25,7 @@ function priceDisplay(amount,kind='file',details=''){
 }
 const status=text=>{$('payment-status').textContent=text;};
 async function api(action,body={}){
- const response=await fetch('/api/tools/payments/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(['quote','order'].includes(action)?95000:30000)});
+ const response=await fetch('/api/tools/payments/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(action==='quote'?195000:action==='order'?95000:30000)});
  const data=await response.json();if(!response.ok)throw Object.assign(Error(data.message||'订单请求失败。'),{status:response.status});return data;
 }
 export async function copyOrderId(id,feedback='orders-status'){
@@ -109,7 +109,7 @@ export async function choosePaidSelection(path,rules){
   if(wx)status(wechatOnly?'微信体验版使用真实支付。请扫码核对金额，付款后本页自动显示任务。':'用微信扫一扫打开易下载，付款后本页自动显示下载任务。');
   else if(ali)status('金额已核对。确认后创建订单，再前往支付宝付款。');
   else if(wechatOnly&&!wechatAvailable())status(trialUnavailable());
-  else status('微信单次最多购买 300 个文件，请分批勾选。');
+  else status('文件清单无效或超过 50,000 个文件，请重新勾选。');
  }catch(error){if(file===chosen){$('checkout-amount').textContent='—';status(error.message+' 可重新核价，此时不会收费。');$('retry-quote').hidden=false;}}
 }
 function showOrder(order,reveal=true){$('wx-order').hidden=true;

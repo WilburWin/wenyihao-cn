@@ -1,3 +1,4 @@
+import { collectFiles } from './manifest.js';
 const $ = (id) => document.getElementById(id);
 const modal = $('wx-checkout'),
   image = $('wx-image'),
@@ -28,6 +29,7 @@ async function post(action, body) {
   return data;
 }
 function reset() {
+  current?.reader?.abort();
   current = null;
   clearTimeout(timer);
   clearInterval(countdown);
@@ -68,6 +70,16 @@ async function poll(flow) {
     const data = await post('status', { scene: flow.scene });
     if (current !== flow) return;
     if (data.status === 'paid') {
+      flow.pending = true;
+      image.hidden = true;
+      clearInterval(countdown);
+      $('wx-clock').textContent = '';
+      close.textContent = '稍后在小程序查看';
+      flow.reader = new AbortController();
+      data.files = await collectFiles(data, text => {
+        if (current === flow) message.textContent = '已付款。' + text;
+      }, flow.reader.signal);
+      if (current !== flow) return;
       deliver(data);
       finish();
       return;
@@ -97,7 +109,8 @@ async function poll(flow) {
     if (current !== flow) return;
     if ([400, 401, 403, 404, 410].includes(error.status))
       return fail(error.message + ' 已付款可在易下载「下载任务」中扫码同步。');
-    message.textContent = '暂时无法确认，正在重试。若已付款，请勿重复支付。';
+    message.textContent = flow.reader ? '已付款，正在重新读取清单，请勿重复支付。' :
+      '暂时无法确认，正在重试。若已付款，请勿重复支付。';
   }
   timer = setTimeout(() => poll(flow), document.hidden ? 5500 : 2400);
 }

@@ -11,7 +11,15 @@ import {
   isSandboxId,
 } from './mini-xpay.js';
 import qrcode from 'qrcode-generator';
-import { issueDownloadTask } from './download-tasks.js';
+import {
+  manifestPage,
+  maxFiles,
+  pageBatch,
+  taskContents,
+  validRef,
+  writeManifest,
+} from './file-manifests.js';
+import { issueDownloadTask, readDownloadTask } from './download-tasks.js';
 import { filePackage, sharePrice } from './tool-packages.js';
 
 const prefix = '/api/tools/mini/',
@@ -26,20 +34,16 @@ const check = (ok, message = '请求参数无效。', status = 400) => {
   if (!ok) throw Object.assign(Error(message), { status });
 };
 const json = (data, status = 200) =>
-  Response.json(
-    { ...data, now: Date.now() },
-    { status, headers: { 'Cache-Control': 'private, no-store' } },
-  );
+  Response.json({ ...data, now: Date.now() }, { status, headers: { 'Cache-Control': 'private, no-store' } });
 const fresh = (row) => row && row.until > Date.now();
-const maxPages = 500;
-async function readBody(request) {
+async function readBody(request, limit = 48000) {
   check(request.headers.get('Content-Type')?.split(';')[0].trim() === 'application/json');
   let text = '',
     length = 0;
   const decoder = new TextDecoder();
   for await (const chunk of request.body || []) {
     length += chunk.length;
-    check(length <= 48000, '请分批选择文件。', 413);
+    check(length <= limit, '请求过大，请重新选择文件。', 413);
     text += decoder.decode(chunk, { stream: true });
   }
   let body;
@@ -122,18 +126,76 @@ async function activeFriend(bridge, session) {
     return session.until;
   return 0;
 }
+// A task ticket is scoped to a server-built subset. No client supplies a storage key.
+async function desktopManifest(bridge, body) {
+  const storage = bridge.ctx.storage;
+  const grant = await readDownloadTask(storage, body.token);
+  check(grant?.ref, '下载任务已失效。', 410);
+  if (grant.kind === 'xpay') {
+    await paidSelection(storage, grant.owner, grant.order);
+  } else if (grant.kind === 'order') {
+    const paid = await storage.get('order:' + grant.order);
+    check(
+      paid &&
+        paid.buyer === grant.buyer &&
+        ['paid', 'fulfilled'].includes(paid.status) &&
+        !paid.refund &&
+        paid.paidAt + day > Date.now(),
+      '订单已失效。',
+      410,
+    );
+  } else {
+    check(grant.kind === 'friend' && (await activeFriend(bridge, grant)), '朋友访问已失效。', 410);
+  }
+  const { ref } = grant,
+    first = body.page;
+  check(Number.isInteger(first) && first >= 1 && first <= ref.pages, '页码无效。');
+  const last = Math.min(first + 11, ref.pages);
+  return {
+    first,
+    total: ref.count,
+    pages: ref.pages,
+    parts: await pageBatch(first, last, (page) => manifestPage(storage, ref, page)),
+  };
+}
+
+// A share's snapshot is immutable. Reuse already listed pages when quoting and ordering.
+async function inventoryPage(bridge, row, page) {
+  const key = 'mini:inventory:' + row.snapshot + ':' + page;
+  const cached = await bridge.ctx.storage.get(key);
+  if (fresh(cached) && cached.path === row.path && cached.total === row.fileCount) return cached;
+  const data = await bridge.inventoryPage({
+    action: 'bundle-files',
+    path: row.path,
+    snapshot: row.snapshot,
+    page,
+  });
+  check(
+    data.path === row.path &&
+      data.total === row.fileCount &&
+      Array.isArray(data.files) &&
+      data.files.length === Math.min(100, row.fileCount - (page - 1) * 100) &&
+      (data.page === undefined || data.page === page),
+    '文件清单已变化。',
+    409,
+  );
+  const result = { path: row.path, page, total: row.fileCount, files: data.files };
+  if (new TextEncoder().encode(JSON.stringify(result)).length <= 60000)
+    await bridge.ctx.storage.put(key, { ...result, until: row.until });
+  return result;
+}
 async function processMini(bridge, request) {
   const url = new URL(request.url),
     action = url.pathname.slice(prefix.length),
     { env } = bridge,
     storage = bridge.ctx.storage;
   check(request.method === 'POST', '请使用 POST。', 405);
-  const browser = ['pair', 'poll', 'web-code', 'web-status', 'web-cancel'].includes(action),
+  const browser = ['pair', 'poll', 'manifest', 'web-code', 'web-status', 'web-cancel'].includes(action),
     origin = request.headers.get('Origin');
   check(browser ? origin === url.origin : !origin || origin === url.origin, '来源验证失败。', 403);
   const ip = request.headers.get('CF-Connecting-IP') || 'local';
   const bucket =
-    action === 'poll' || action === 'web-status'
+    action === 'poll' || action === 'web-status' || action === 'manifest'
       ? 'poll'
       : action === 'login' || action === 'pair' || action === 'verify'
         ? 'auth'
@@ -146,7 +208,12 @@ async function processMini(bridge, request) {
     '请求较多，请稍后再试。',
     429,
   );
-  const body = await readBody(request);
+  // A dense JSON list of all 50,000 zero-based indices is 288,891 bytes.
+  const body = await readBody(
+    request,
+    ['quote', 'live-order', 'task', 'sandbox-order'].includes(action) ? 320000 : 48000,
+  );
+  if (action === 'manifest') return desktopManifest(bridge, body);
   if (action === 'payment-options') return { live: liveReady(env), sandbox: sandboxReady(env) };
   if (browser && action.startsWith('web-')) return desktopCheckout(bridge, request, action, body);
   if (browser) return desktop(storage, action, body);
@@ -304,6 +371,14 @@ async function processMini(bridge, request) {
       )
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, tasks ? 10 : 5);
+    if (tasks) {
+      for (const task of list) {
+        if (task.ref) {
+          const first = await manifestPage(storage, task.ref, 1);
+          task.files = first.slice(0, 10).map(({ path, name, size }) => ({ id: path, name, size }));
+        }
+      }
+    }
     return {
       list: list.map(({ id, title, createdAt, fileCount, files, size, orderId, until }) => ({
         id,
@@ -384,22 +459,39 @@ async function processMini(bridge, request) {
       403,
     );
   }
+  // Regeneration reuses the exact same captured subset; it cannot extend the paid window.
+  if (action === 'regenerate') {
+    check(validRef(source.ref, source.fileCount) && (order || friendUntil), '任务已失效。', 410);
+    const until = Math.min(source.until, order?.retryUntil || friendUntil);
+    await manifestPage(storage, source.ref, 1);
+    await storage.put(base + 'task:' + source.id, { ...source, createdAt: Date.now(), until });
+    return { id: source.id, expiresAt: until };
+  }
   const pageOf = async (page) =>
     isLiveId(orderId)
-      ? {
-          path: root,
-          total: order.fileCount,
-          page,
-          files: order.files.slice((page - 1) * 100, page * 100),
-        }
+      ? { path: root, total: order.fileCount, page, files: await manifestPage(storage, order.ref, page) }
       : order
         ? internal('payments/files', { id: orderId, page })
-        : bridge.agent({ action: 'bundle-files', path: root, snapshot: row.snapshot, page });
+        : inventoryPage(bridge, row, page);
+  const total = order ? order.fileCount || 1 : row.fileCount;
+  const fixedPages = !order?.ref && order?.kind !== 'selection';
+  const pageCount = order?.ref?.pages || (fixedPages ? Math.ceil(total / 100) : maxFiles);
   if (action === 'files') {
-    check(Number.isInteger(body.page) && body.page >= 1 && body.page <= maxPages);
-    const data = await pageOf(body.page);
+    const page = body.page;
+    check(Number.isInteger(page) && page >= 1 && page <= pageCount, '页码无效。');
+    const last = body.batch === true && (!order || order.ref) ? Math.min(page + 7, pageCount) : page;
+    const parts = await pageBatch(page, last, pageOf);
+    check(
+      parts.every((data) => data.path === root && data.total === total && data.files?.length),
+      '文件清单已变化。',
+      409,
+    );
     return {
-      ...data,
+      path: root,
+      page,
+      total,
+      nextPage: last + 1,
+      files: parts.flatMap((part) => part.files),
       root: order?.kind === 'file' ? root.slice(0, root.lastIndexOf('/')) : root,
       authorized: !!(order || friendUntil),
       live: !order && !friendUntil && liveReady(env),
@@ -412,7 +504,8 @@ async function processMini(bridge, request) {
     check(source.orderId || friendUntil, '朋友访问已失效。', 403);
     const pair = await storage.get(key);
     check(fresh(pair) && !pair.payload, '二维码已使用或过期。', 410);
-    const paths = source.files.map((f) => f.path),
+    check(validRef(source.ref, source.fileCount), '请重新生成下载任务。', 410);
+    const ref = source.ref,
       until = Math.min(source.until, order?.retryUntil || friendUntil);
 
     await storage.transaction(async (tx) => {
@@ -424,13 +517,13 @@ async function processMini(bridge, request) {
       let grant;
       if (isLiveId(orderId)) {
         const paid = await paidSelection(tx, current.owner, orderId);
-        const allowed = new Set(paid.files.map((f) => f.path));
+        // Subsets are created only by reading paid pages, never client paths.
         check(
-          paid.retryUntil >= until && paths.every((path) => allowed.has(path)),
+          paid.retryUntil >= until && (ref.id === paid.ref.id || source.parent === paid.ref.id),
           '不在已购范围内。',
           403,
         );
-        grant = { kind: 'xpay', owner: current.owner, order: orderId, paths };
+        grant = { kind: 'xpay', owner: current.owner, order: orderId, ref };
       } else if (order) {
         const paid = await tx.get('order:' + order.id);
         check(
@@ -438,7 +531,7 @@ async function processMini(bridge, request) {
           '订单当前不可下载。',
           403,
         );
-        grant = { kind: 'order', order: order.id, buyer: paid.buyer, paths };
+        grant = { kind: 'order', order: order.id, buyer: paid.buyer, ref };
       } else {
         check(
           source.friendId && source.friendId === (current.codeId || current.permanent),
@@ -451,7 +544,7 @@ async function processMini(bridge, request) {
         grant = {
           kind: 'friend',
           root,
-          paths,
+          ref,
           codeId: current.codeId || null,
           permanent: current.permanent || null,
         };
@@ -463,7 +556,7 @@ async function processMini(bridge, request) {
         kind: order?.kind || 'share',
         endpoint: order && !isLiveId(orderId) ? '/api/tools/payments/file' : '/api/tools/downloads/file',
       };
-      await tx.put(key, { ...latest, payload: { task, files: source.files } });
+      await tx.put(key, { ...latest, payload: { task, ...(await taskContents(tx, ref)) } });
     });
     return { taskCount: 1 };
   }
@@ -471,42 +564,44 @@ async function processMini(bridge, request) {
   check(
     Array.isArray(ids) &&
       ids.length > 0 &&
-      ids.length <= 300 &&
+      ids.length <= maxFiles &&
       ids.every((n) => Number.isSafeInteger(n) && n >= 0) &&
       new Set(ids).size === ids.length,
-    '每次请选择 1–300 个文件。',
+    '每次请选择 1–50,000 个文件。',
   );
   const wanted = new Set(ids),
     files = [];
   let offset = 0,
     size = 0;
-  const total = order ? order.fileCount || 1 : row.fileCount;
   check(
     ids.every((id) => id < total),
     '文件序号超出范围。',
   );
   // Snapshot inventories always use fixed 100-file pages. Purchased selection chunks may be shorter.
-  const fixedPages = order?.kind !== 'selection';
   const pages = fixedPages
     ? [...new Set(ids.map((i) => Math.floor(i / 100) + 1))].sort((a, b) => a - b)
-    : Array.from({ length: maxPages }, (_, i) => i + 1);
-  for (const p of pages) {
-    if (fixedPages) offset = (p - 1) * 100;
-    const data = await pageOf(p);
-    check(data.path === root && data.total === total && data.files?.length, '文件清单已变化。', 409);
-    for (const f of data.files) {
-      if (wanted.has(offset++)) {
-        check(
-          Number.isSafeInteger(f.size) &&
-            f.size >= 0 &&
-            typeof f.name === 'string' &&
-            (order?.kind === 'file' ? f.path === root : f.path.startsWith(root + '/')),
-        );
-        files.push({ id: f.path, path: f.path, name: f.name, size: f.size });
-        size += f.size;
+    : Array.from({ length: pageCount }, (_, i) => i + 1);
+  const batchSize = order && !order.ref ? 1 : 12;
+  outer: for (let i = 0; i < pages.length; i += batchSize) {
+    const batch = pages.slice(i, i + batchSize);
+    const results = await Promise.all(batch.map(pageOf));
+    for (const [index, data] of results.entries()) {
+      if (fixedPages) offset = (batch[index] - 1) * 100;
+      check(data.path === root && data.total === total && data.files?.length, '文件清单已变化。', 409);
+      for (const f of data.files) {
+        if (wanted.has(offset++)) {
+          check(
+            Number.isSafeInteger(f.size) &&
+              f.size >= 0 &&
+              typeof f.name === 'string' &&
+              (order?.kind === 'file' ? f.path === root : f.path.startsWith(root + '/')),
+          );
+          files.push({ path: f.path, name: f.name, size: f.size });
+          size += f.size;
+        }
       }
+      if (offset >= data.total || files.length === ids.length) break outer;
     }
-    if (offset >= data.total || files.length === ids.length) break;
   }
   check(ids.length === files.length && Number.isSafeInteger(size), '请重新选择文件。');
   if (action === 'quote' || action === 'sandbox-order' || action === 'live-order') {
@@ -564,8 +659,9 @@ async function processMini(bridge, request) {
   );
   const createdAt = Date.now(),
     until = order?.retryUntil || Math.min(createdAt + 3600000, friendUntil, row.until);
-  const id = action === 'regenerate' ? source.id : random();
+  const id = random();
   check(until > createdAt, '任务已过期，请重新选择。', 410);
+  const ref = order?.ref && files.length === total ? order.ref : await writeManifest(storage, files, until);
   const record = {
     id,
     createdAt,
@@ -574,12 +670,11 @@ async function processMini(bridge, request) {
     title: order?.name || row?.title,
     orderId: orderId || '',
     shareId: shareId || '',
-    fileIds: ids,
-    files,
+    ref,
+    ...(order?.ref ? { parent: order.ref.id } : {}),
     size,
     fileCount: files.length,
   };
-  check(new TextEncoder().encode(JSON.stringify(record)).length <= 48000, '清单过长，请分批生成。', 413);
   await storage.put(base + 'task:' + id, record);
   return { id, expiresAt: until };
 }

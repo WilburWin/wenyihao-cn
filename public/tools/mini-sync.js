@@ -1,4 +1,5 @@
-import { prepareTask, saveTask } from './download-tasks.js';
+import { collectFiles } from './manifest.js';
+import { prepareTask, saveTask } from './download-tasks.js?v=wxpages1';
 const modal = document.querySelector('#mini-sync');
 const message = modal.querySelector('#mini-message'),
   image = modal.querySelector('img'),
@@ -42,8 +43,10 @@ async function pair() {
       const data = await post('poll', { code, secret }, signal);
       if (signal.aborted) return;
       if (data.waiting) continue;
-      const ready = prepareTask(data.task, data.files, location.origin);
       image.hidden = true;
+      data.files = await collectFiles(data, text => { if (!signal.aborted) message.textContent = text; }, signal);
+      if (signal.aborted) return;
+      const ready = prepareTask(data.task, data.files, location.origin);
       message.textContent = `已收到 ${data.files.length} 个文件：${data.files[0].name}${data.files.length > 1 ? ' 等' : ''}。请确认来自你的手机，再保存任务。`;
       action.textContent = '保存 CMD 任务';
       action.hidden = false;

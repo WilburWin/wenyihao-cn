@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { DownloadBridge } from '../worker/downloads.js';
 import { sign, reconcileXpay, productFor } from '../worker/mini-xpay.js';
 import { createHash, createHmac } from 'node:crypto';
-import { prepareTask } from '../public/tools/download-tasks.js';
+import { collectFiles } from '../public/tools/manifest.js';
+import { prepareTask, windowsTask } from '../public/tools/download-tasks.js';
 const hash = (s) => createHash('sha256').update(s).digest('hex');
 const root = '/链接导入/share-123456abcdef',
   files = ['a.txt', 'dir/b.txt'].map((n, i) => ({
@@ -312,9 +313,7 @@ async function sandbox(t, live = false) {
     run(live ? 'live-order' : 'sandbox-order', { ...input, ...extra }, status);
   const timestamp = String(Math.floor(Date.now() / 1000)),
     nonce = '12345678';
-  const signature = createHash('sha1')
-    .update(['test-token', timestamp, nonce].sort().join(''))
-    .digest('hex');
+  const signature = createHash('sha1').update(['test-token', timestamp, nonce].sort().join('')).digest('hex');
   const push = (body, auth = signature) =>
     bridge.fetch(
       new Request(
@@ -703,4 +702,164 @@ test('web checkout: expiry and cancellation prevent late payment, no automatic a
   bridge.env.WX_XPAY_WEB_VERSION = 'off';
   await code({}, 409);
   assert.equal((await web(c.scene)).status, 'paid');
+});
+
+function largeInventory(bridge, count, long = false) {
+  const old = bridge.agent;
+  const files = Array.from({ length: count }, (_, i) => {
+    const name = String(i).padStart(5, '0') + (long ? '中文'.repeat(90) : '') + '.txt';
+    return { path: root + '/' + name, name, size: 100 };
+  });
+  let active = 0;
+  bridge.agent = async (m) => {
+    if (m.action === 'inventory')
+      return {
+        path: root,
+        firstPath: files[0].path,
+        snapshot: 'b'.repeat(64),
+        size: 100 * count,
+        fileCount: count,
+      };
+    if (m.action === 'bundle-files') {
+      assert.ok(++active <= 2);
+      await Promise.resolve();
+      active--;
+      return { path: root, page: m.page, total: count, files: files.slice((m.page - 1) * 100, m.page * 100) };
+    }
+    if (m.action === 'bundle-link') {
+      assert.equal(m.snapshot, 'b'.repeat(64));
+      return { url: 'https://d.baidu.com/download' };
+    }
+    return old(m);
+  };
+  return files;
+}
+
+test('50,000 files: one website quote, paged phone review, one purchase, complete CMD and scoped re-sync', async (t) => {
+  const { send, code, web, submit, run, bridge, rows, order } = await checkout(t);
+  const files = largeInventory(bridge, 50000);
+  const { quote } = await send('payments/quote', { path: root, rules: [{ path: root, selected: true }] });
+  assert.equal(quote.fileCount, 50000);
+  assert.equal(quote.priceCents, 100);
+  const qr = await code({ quoteId: quote.id, expectedCents: 100 });
+  const { scene } = qr;
+  assert.equal(rows.get('mini:checkout:' + scene).selection.ref.id, quote.id);
+  await run('web-review', { scene }, 409);
+  const first = await run('web-review', { scene, page: 1 });
+  assert.equal(first.files.length, 100);
+  assert.equal(first.pages, 500);
+  assert.equal((await run('web-review', { scene, page: 500 })).files.at(-1).name, files.at(-1).name);
+  await run('web-review', { scene, page: 501 }, 400);
+  const {
+    order: { id },
+  } = await submit(qr, { expectedCents: 100 });
+  await submit(qr, { expectedCents: 100 }, 409);
+  order.order_fee = order.paid_fee = 100;
+  await run('detail', { id });
+  const receipt = await web(scene);
+  assert.equal(receipt.manifestPages, 500);
+  assert.equal(receipt.fileCount, 50000);
+  assert.equal(receipt.files, undefined);
+  assert.equal(rows.get('xpay:live:manifest:' + id).ref.id, quote.id);
+  const { task } = receipt;
+  await send('mini/manifest', { token: task.token, page: 501 }, 400);
+  await send('mini/manifest', { token: 'e'.repeat(64), page: 1 }, 410);
+  await send('mini/manifest', { token: task.token, page: 1 }, 403, { Origin: 'https://other.example' });
+  let requests = 0;
+  const remote = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, '/api/tools/mini/manifest');
+    requests++;
+    return bridge.fetch(
+      new Request(origin + url, { ...options, headers: { ...options.headers, Origin: origin } }),
+    );
+  };
+  let all;
+  try {
+    all = await collectFiles(receipt, () => {});
+  } finally {
+    globalThis.fetch = remote;
+  }
+  assert.equal(requests, 42);
+  assert.equal(all.length, 50000);
+  const prepared = prepareTask(task, all, origin);
+  assert.equal(prepared.entries.length, 50000);
+  const encoded = windowsTask(prepared).split('DOWNLOAD_TASK_DATA:\r\n').at(-1).trim();
+  const cmd = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
+  assert.equal(cmd.entries.length, 50000);
+  const last = new URL(cmd.entries.at(-1).url);
+  assert.equal(last.searchParams.get('page'), '500');
+  assert.equal((await bridge.fetch(new Request(last))).status, 302);
+  last.searchParams.set('page', '1');
+  assert.equal((await bridge.fetch(new Request(last))).status, 403);
+  const list = await run('tasks');
+  assert.equal(list.list.length, 1);
+  assert.equal(list.list[0].files.length, 10);
+  assert.equal(list.list[0].fileCount, 50000);
+  const regenerated = await run('regenerate', { id: list.list[0].id });
+  assert.equal(regenerated.expiresAt, task.expiresAt);
+  const sub = await run('task', { orderId: id, fileIds: [49999, 0] });
+  const pair = await run('pair');
+  await run('sync', { id: sub.id, code: pair.code });
+  const subset = await run('poll', pair);
+  assert.deepEqual(
+    subset.files.map((f) => f.path),
+    [files[0].path, files[49999].path],
+  );
+  const unauthorized = new URL(prepareTask(subset.task, subset.files, origin).entries[0].url);
+  unauthorized.searchParams.set('path', files[1].path);
+  assert.equal((await bridge.fetch(new Request(unauthorized))).status, 403);
+  for (const [key, value] of rows) assert.ok(Buffer.byteLength(JSON.stringify(value)) < 64000, key);
+  order.status = 8;
+  await run('detail', { id });
+  await send('mini/manifest', { token: task.token, page: 1 }, 403);
+  assert.equal((await bridge.fetch(new Request(cmd.entries[0].url))).status, 410);
+});
+
+test('direct mini purchase: 50,000 indices, authoritative pricing, bounded list and single-use desktop receipt', async (t) => {
+  const { bridge, run, order, rows } = await sandbox(t, true);
+  const files = largeInventory(bridge, 50000);
+  const { shareId } = await run('import', { link: 'https://pan.baidu.com/s/1AbCd', code: 'tEsT' });
+  const first = await run('files', { shareId, page: 1, batch: true });
+  assert.equal(first.nextPage, 9);
+  assert.equal(first.files.length, 800);
+  const fileIds = files.map((_, i) => i);
+  await run('quote', { shareId, fileIds: [...fileIds, 50000] }, 400);
+  await run('quote', { shareId, fileIds: [0, 50000] }, 400);
+  await run('quote', { shareId, fileIds: [0, 0] }, 400);
+  const data = { shareId, fileIds, loginCode: 'fresh-login', env: 0, expectedCents: 100 };
+  const quote = await run('quote', { shareId, fileIds });
+  assert.equal(quote.fileCount, 50000);
+  assert.equal(quote.amountCents, 100);
+  await run('live-order', { ...data, expectedCents: 50 }, 409);
+  const {
+    order: { id },
+  } = await run('live-order', data);
+  const second = await run('live-order', { ...data, fileIds: fileIds.reverse() });
+  assert.equal(second.existing, true);
+  assert.equal(second.order.id, id);
+  order.order_fee = order.paid_fee = 100;
+  const paid = (await run('detail', { id })).order;
+  const page = await run('files', { orderId: id, page: 500, batch: true });
+  assert.equal(page.files.at(-1).name, files.at(-1).name);
+  const pair = await run('pair');
+  await run('sync', { id: paid.taskId, code: pair.code });
+  const result = await run('poll', pair);
+  assert.equal(result.manifestPages, 500);
+  assert.equal(result.fileCount, 50000);
+  await run('poll', pair, 410);
+  for (const [key, value] of rows) assert.ok(Buffer.byteLength(JSON.stringify(value)) < 64000, key);
+});
+
+test('long paths split early; a missing selection page prevents checkout before a charge', async (t) => {
+  const { bridge, send, run, submit, code, rows } = await checkout(t);
+  largeInventory(bridge, 301, true);
+  const { quote } = await send('payments/quote', { path: root, rules: [{ path: root, selected: true }] });
+  const qr = await code({ quoteId: quote.id, expectedCents: 100 });
+  const first = await run('web-review', { scene: qr.scene, page: 1 });
+  assert.ok(first.pages > 4);
+  assert.ok(first.files.length < 100);
+  rows.delete('selection:' + quote.id + ':2');
+  await submit(qr, { expectedCents: 100 }, 410);
+  assert.equal((await run('orders')).orders.length, 0);
 });

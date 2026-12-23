@@ -1,6 +1,7 @@
 import {webVersion} from './mini-xpay.js';
 import {AlipaySdk} from 'alipay-sdk';
 import {issueDownloadTask,readDownloadTask} from './download-tasks.js';
+import {grantAllows,writeManifest} from './file-manifests.js';
 import {isSelected} from '../public/tools/file-selection.js';
 
 const DAY=86400000,PRICE=50,SESSION='__Host-tool-buyer';
@@ -167,25 +168,28 @@ export class ToolPayments{
   }
   async selectionQuote(request,path,value){
     const rules=this.selectionRules(path,value),quote=await this.shareQuote(request,path),files=[],seen=new Set();let count=0;
-    for(let page=1;page<=500;page++){
-      const result=await this.callAgent({action:'bundle-files',path,snapshot:quote.snapshot,page});
+    const pages=Math.ceil(quote.fileCount/100);
+    if(pages>500)throw failure('单次最多选择 50,000 个文件。',413);
+    for(let first=1;first<=pages;first+=2){
+     const results=await Promise.all(Array.from({length:Math.min(2,pages-first+1)},(_,i)=>
+       this.callAgent({action:'bundle-files',path,snapshot:quote.snapshot,page:first+i})));
+     for(const [index,result] of results.entries()){
+      if(result.page!==undefined&&result.page!==first+index)throw failure('清单页码异常，请重试。',502);
       if(result.path!==path||result.total!==quote.fileCount||!Array.isArray(result.files)||!result.files.length||result.files.length>100)throw failure('无法完整核对勾选文件，请重试。',502);
       for(const file of result.files){
         const filePath=this.safePath(file.path);
         if(!filePath.startsWith(path+'/')||seen.has(filePath)||typeof file.name!=='string'||file.name.length>255||!Number.isSafeInteger(file.size)||file.size<0)throw failure('文件清单无效。',502);
         seen.add(filePath);count++;if(isSelected(rules,filePath))files.push({path:filePath,name:file.name,size:file.size});
       }
-      if(count===quote.fileCount)break;if(count>quote.fileCount||page===500)throw failure('文件清单不完整。',502);
+     }
     }
+    if(count!==quote.fileCount)throw failure('文件清单不完整。',502);
     if(!files.length)throw failure('请至少勾选一个含有文件的项目。');
     const size=files.reduce((sum,file)=>sum+file.size,0);if(!Number.isSafeInteger(size))throw failure('文件总大小无效。',502);
-    const selectionHash=await digest(JSON.stringify(files)),chunks=[];let chunk=[],bytes=0;
-    for(const file of files){const length=new TextEncoder().encode(JSON.stringify(file)).length;if(chunk.length&&(chunk.length===100||bytes+length>60000)){chunks.push(chunk);chunk=[];bytes=0;}chunk.push(file);bytes+=length;}
-    if(chunk.length)chunks.push(chunk);
-    // Keep the immutable purchased manifest after the short quote expires.
-    const manifest=quote.id,until=this.now()+180*DAY;
-    for(let i=0;i<chunks.length;i++)await this.storage.put('selection:'+manifest+':'+(i+1),{files:chunks[i],until});
-    Object.assign(quote,{kind:'selection',rules,selectionHash,manifest,pages:chunks.length,size,fileCount:files.length,firstPath:files[0].path,name:files.length===1?files[0].name:'所选文件 · '+files.length+' 个文件',amountCents:files.length===1?PRICE:sharePrice(size)});
+    const selectionHash=await digest(JSON.stringify(files));
+    // Publish the quote only after every immutable selection page has been written.
+    const ref=await writeManifest(this.storage,files,this.now()+180*DAY,quote.id);
+    Object.assign(quote,{kind:'selection',rules,selectionHash,manifest:ref.id,pages:ref.pages,size,fileCount:files.length,firstPath:files[0].path,name:files.length===1?files[0].name:'所选文件 · '+files.length+' 个文件',amountCents:files.length===1?PRICE:sharePrice(size)});
     await this.storage.put('quote:'+quote.id,quote);return quote;
   }
   async shareQuote(request,path){
@@ -307,7 +311,7 @@ export class ToolPayments{
         const order=await this.storage.get('order:'+grant.order);
         if(!order||order.buyer!==grant.buyer||!['paid','fulfilled'].includes(order.status)||order.refund||order.paidAt+DAY<=this.now())throw failure('原订单当前不可下载。',403);
         const path=this.safePath(url.searchParams.get('path'));
-        if(grant.paths&&!grant.paths.includes(path))throw failure('文件不在本次同步范围内。',403);
+        if(!await grantAllows(this.storage,grant,path,url.searchParams.get('page')))throw failure('文件不在本次同步范围内。',403);
         if(bundle(order)?!path.startsWith(order.path+'/'):path!==order.path)throw failure('文件不属于此下载任务。',403);
         if(order.kind==='selection'&&!isSelected(order.rules,path))throw failure('文件未包含在此订单中。',403);
         const data=await this.callAgent(bundle(order)?{action:'bundle-link',path:order.path,snapshot:order.snapshot,filePath:path}:{action:'link',path});

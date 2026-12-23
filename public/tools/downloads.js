@@ -1,6 +1,6 @@
-import {initPayments,choosePaidSelection,clearPaymentSelection,startPaidSession,copyOrderId,reselectPaidOrder} from './payments.js?v=wxtrial2';
+import {initPayments,choosePaidSelection,clearPaymentSelection,startPaidSession,copyOrderId,reselectPaidOrder} from './payments.js?v=wxpages1';
 import {audience,setAudience,setFriendVerified,showWorkspace,showTask,closeTask,visibleRows,setBusy,workspace,openFriend,syncCheckout} from './workspace.js';
-import {prepareTask,saveTask} from './download-tasks.js';
+import {prepareTask,saveTask} from './download-tasks.js?v=wxpages1';
 import {isSelected,selectionState,setSelection} from './file-selection.js';
 const $=id=>document.getElementById(id);
 const mobileDevice=()=>/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);

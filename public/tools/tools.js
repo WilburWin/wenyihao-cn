@@ -1,5 +1,5 @@
 import {parseBaiduShare} from './baidu-share.js';
-import {importShare} from './downloads.js?v=wxtrial2';
+import {importShare} from './downloads.js?v=wxpages1';
 import {setBusy} from './workspace.js';
 import './feedback.js';
 import './tutorial.js';
@@ -71,4 +71,4 @@ $('copy-share').addEventListener('click',async()=>{
   catch{$('copy-status').textContent='复制失败，请选中上方地址后手动复制。';}
 });
 
-import './mini-sync.js';
+import './mini-sync.js?v=wxpages1';

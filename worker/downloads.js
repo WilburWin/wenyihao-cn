@@ -1,3 +1,4 @@
+import {grantAllows} from './file-manifests.js';
 // Metadata-only bridge. This service must never fetch or relay file contents.
 import {xpayPush,reconcileXpay,paidSelection,webVersion} from './mini-xpay.js';
 import {miniRequest} from './mini-tools.js';
@@ -56,13 +57,28 @@ export class DownloadBridge{
   constructor(ctx,env){this.ctx=ctx;this.env=env;this.pending=new Map();
     if(typeof WebSocketRequestResponsePair!=='undefined')ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping','pong'));
   }
-  payments(){return new ToolPayments({storage:this.ctx.storage,env:this.env,callAgent:message=>this.agent(message),safePath,safeDownload});}
+  payments(){return new ToolPayments({storage:this.ctx.storage,env:this.env,callAgent:message=>message.action==='bundle-files'?this.inventoryPage(message):this.agent(message),safePath,safeDownload});}
   importFailure(error){
     if(error.message==='Agent offline')return {status:503,message:'下载服务暂未连接，请稍后再试。'};
     if(error.message==='Agent timeout')return {status:504,message:'网盘服务响应超时，请稍后重试。'};
     if(Object.hasOwn(IMPORT_ERRORS,error.code))return {status:['IMPORT_PENDING','IMPORT_BUSY'].includes(error.code)?409:502,code:error.code,message:IMPORT_ERRORS[error.code]};
   }
   agentOnline(){return this.ctx.getWebSockets().some(w=>w.readyState===1);}
+  // The agent accepts three simultaneous operations. Reserve a slot for links/imports.
+  inventoryActive=0;
+  inventoryWaiting=[];
+  async inventoryPage(message){
+    if(this.inventoryActive<2)this.inventoryActive++;
+    else{
+      if(this.inventoryWaiting.length>=48)throw Error('Agent timeout');
+      await new Promise(resolve=>this.inventoryWaiting.push(resolve));
+    }
+    try{return await this.agent(message);}
+    finally{
+      const next=this.inventoryWaiting.shift();
+      if(next)next();else this.inventoryActive--;
+    }
+  }
   agent(message){
     const ws=this.ctx.getWebSockets().find(w=>w.readyState===1);
     if(!ws)return Promise.reject(Error('Agent offline'));
@@ -135,10 +151,10 @@ export class DownloadBridge{
         const url=new URL(request.url),grant=await readDownloadTask(this.ctx.storage,url.searchParams.get('task'));
         if(grant?.kind==='xpay'){
           const file=safePath(url.searchParams.get('path'));
-          if(!grant.paths.includes(file))return reply({message:'文件不在本次同步范围内。'},403);
+          if(!grant.ref||!await grantAllows(this.ctx.storage,grant,file,url.searchParams.get('page')))return reply({message:'文件不在本次同步范围内。'},403);
           const checkPaid=async()=>{
             const paid=await paidSelection(this.ctx.storage,grant.owner,grant.order).catch(()=>null);
-            return paid&&grant.until>Date.now()&&paid.files.some(f=>f.path===file)?paid:null;
+            return paid&&grant.until>Date.now()&&file.startsWith(paid.path+'/')?paid:null;
           };
           const paid=await checkPaid();
           if(!paid)return reply({message:'微信订单已退款或过期。'},410);
@@ -148,7 +164,7 @@ export class DownloadBridge{
         }
         if(!grant||grant.kind!=='friend'||(grant.permanent&&grant.permanent!==await digestKey(this.env.DOWNLOAD_ACCESS_CODE||''))||(grant.codeId&&!await this.activeCode(grant.codeId)))return reply({message:'下载任务已过期，请重新生成。'},410);
         const file=safePath(url.searchParams.get('path'));
-        if(grant.paths&&!grant.paths.includes(file))return reply({message:'文件不在本次同步范围内。'},403);
+        if(!await grantAllows(this.ctx.storage,grant,file,url.searchParams.get('page')))return reply({message:'文件不在本次同步范围内。'},403);
         if(grant.file?file!==grant.root:(file===grant.root||(grant.root!=='/'&&!file.startsWith(grant.root+'/'))))return reply({message:'文件不属于此下载任务。'},403);
         const data=await this.agent({action:'link',path:file});
         if(grant.codeId&&!await this.activeCode(grant.codeId))return reply({message:'朋友访问码已失效。'},410);
@@ -227,7 +243,22 @@ export class DownloadBridge{
   async alarm(){
     // Keep payment recovery running when the buyer closes the browser.
     try{try{await this.payments().reconcile();}finally{await reconcileXpay(this);}}finally{
-      for(const [key,row]of await this.ctx.storage.list())if(row.until<Date.now())await this.ctx.storage.delete(key);
+      // Never materialize every purchased file in one alarm invocation.
+      let cursor=(await this.ctx.storage.get('cleanup:cursor'))?.cursor;
+      for(let batch=0;batch<32;batch++){
+        const rows=await this.ctx.storage.list({limit:32,...(cursor?{startAfter:cursor}:{})});
+        const expired=[];
+        for(const [key,row] of rows){cursor=key;if(row.until<Date.now())expired.push(key);}
+        if(expired.length)await this.ctx.storage.transaction(async tx=>{
+          for(const key of expired)if((await tx.get(key))?.until<Date.now())await tx.delete(key);
+        });
+        if(rows.size<32){cursor=null;break;}
+      }
+      if(cursor){
+        await this.ctx.storage.put('cleanup:cursor',{cursor});
+        const next=Date.now()+60000,alarm=await this.ctx.storage.getAlarm?.();
+        if(!alarm||alarm>next)await this.ctx.storage.setAlarm(next);
+      }else await this.ctx.storage.delete('cleanup:cursor');
       if((await this.ctx.storage.list({limit:1})).size){const alarm=await this.ctx.storage.getAlarm?.();if(!alarm||alarm>Date.now()+3600000)await this.ctx.storage.setAlarm(Date.now()+3600000);}
     }
   }

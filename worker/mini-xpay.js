@@ -1,3 +1,4 @@
+import { validRef, writeManifest } from './file-manifests.js';
 // Environment is derived from server-generated IDs, never from a client callback.
 const day = 86400000,
   retryMs = 300000;
@@ -44,13 +45,9 @@ export const liveReady = (env) =>
 export const sandboxReady = (env) =>
   !env.WX_XPAY_LIVE_APP_KEY && env.WX_XPAY_LIVE_ENABLED !== 'true' && configured(env, false);
 export async function sign(secret, text) {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    bytes(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
+  const key = await crypto.subtle.importKey('raw', bytes(secret), { name: 'HMAC', hash: 'SHA-256' }, false, [
+    'sign',
+  ]);
   return hex(await crypto.subtle.sign('HMAC', key, bytes(text)));
 }
 function view(row) {
@@ -120,21 +117,25 @@ export async function createXpay(bridge, owner, wx, quote, selection, bindChecko
     fileCount,
     size,
   };
+  let ref;
   if (live) {
     const { path, snapshot, files, name } = selection;
-    ensure(
-      files.length === fileCount && bytes(JSON.stringify(selection)).length <= 47000,
-      '清单过长，请分批购买。',
-      413,
-    );
+    const paths = selection.paths || files.map((f) => f.path);
+    ensure(paths.length === fileCount && new Set(paths).size === fileCount, '文件清单已变化。', 409);
     // Same captured paths, regardless of click order or a new import of the same snapshot.
     const digest = hex(
-      await crypto.subtle.digest(
-        'SHA-256',
-        bytes(JSON.stringify([owner, path, snapshot, files.map((f) => f.path).sort()])),
-      ),
+      await crypto.subtle.digest('SHA-256', bytes(JSON.stringify([owner, path, snapshot, paths.sort()]))),
     );
     Object.assign(row, { path, snapshot, name, selectionKey: 'xpay:live:selection:' + digest });
+    // Only reuse the immutable server-side manifest belonging to this same selection.
+    const prior = !selection.ref && (await storage.get(row.selectionKey));
+    const stored = prior?.id && (await storage.get(manifestKey(prior.id)));
+    ref =
+      selection.ref ||
+      (stored?.until > createdAt + day * 2 && validRef(stored.ref, fileCount)
+        ? stored.ref
+        : await writeManifest(storage, files, row.until));
+    ensure(validRef(ref, fileCount), '文件清单无效。', 409);
   }
   const existing = await storage.transaction(async (tx) => {
     if (live) {
@@ -149,7 +150,7 @@ export async function createXpay(bridge, owner, wx, quote, selection, bindChecko
       }
       if (bindCheckout) await bindCheckout(tx, row);
       await tx.put(row.selectionKey, { id, until: row.expiresAt });
-      await tx.put(manifestKey(id), { files: selection.files, until: row.until });
+      await tx.put(manifestKey(id), { ref, until: row.until });
     }
     const key = userKey(owner, live),
       index = await tx.get(key);
@@ -176,8 +177,8 @@ export async function paidSelection(storage, owner, id) {
   const row = await load(storage, id, owner);
   ensure(active(row), '订单未授权、已退款或已到期。', 403);
   const manifest = await storage.get(manifestKey(id));
-  ensure(manifest?.until > Date.now() && manifest.files.length === row.fileCount, '已购清单不可用。', 410);
-  return { ...row, files: manifest.files, kind: 'share' };
+  ensure(manifest?.until > Date.now() && validRef(manifest.ref, row.fileCount), '已购清单不可用。', 410);
+  return { ...row, ref: manifest.ref, kind: 'share' };
 }
 async function deliver(tx, row) {
   const { owner, id, paidAt, selectionKey } = row;
@@ -191,7 +192,10 @@ async function deliver(tx, row) {
   });
   if (until <= Date.now()) return;
   const manifest = await tx.get(manifestKey(id));
-  ensure(manifest?.files.length === row.fileCount, '订单清单已失效，请联系客服。');
+  ensure(
+    manifest?.until > Date.now() && validRef(manifest.ref, row.fileCount),
+    '订单清单已失效，请联系客服。',
+  );
   row.taskId = crypto.randomUUID().replaceAll('-', '');
   await tx.put(selectionKey, { id, until });
   await tx.put('mini:user:' + owner + ':task:' + row.taskId, {
@@ -200,8 +204,7 @@ async function deliver(tx, row) {
     title: row.name,
     createdAt: Date.now(),
     until,
-    files: manifest.files,
-    fileIds: manifest.files.map((_, i) => i),
+    ref: manifest.ref,
     size: row.size,
     fileCount: row.fileCount,
   });
@@ -473,9 +476,7 @@ export async function xpayPush(bridge, request) {
     !/^([a-f0-9]{40})$/.test(signature)
   )
     return new Response('Forbidden', { status: 403 });
-  const expected = hex(
-    await crypto.subtle.digest('SHA-1', bytes([token, timestamp, nonce].sort().join(''))),
-  );
+  const expected = hex(await crypto.subtle.digest('SHA-1', bytes([token, timestamp, nonce].sort().join(''))));
   let diff = 0;
   for (let i = 0; i < 40; i++) diff |= expected.charCodeAt(i) ^ signature.charCodeAt(i);
   if (diff) return new Response('Forbidden', { status: 403 });

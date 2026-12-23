@@ -1,11 +1,5 @@
-import {
-  webVersion,
-  checkoutImage,
-  createXpay,
-  paidSelection,
-  productFor,
-  xpayDetail,
-} from './mini-xpay.js';
+import { validRef, manifestPage, inspectManifest, taskContents } from './file-manifests.js';
+import { webVersion, checkoutImage, createXpay, paidSelection, productFor, xpayDetail } from './mini-xpay.js';
 import { filePackage, sharePrice } from './tool-packages.js';
 import { issueDownloadTask } from './download-tasks.js';
 
@@ -17,7 +11,6 @@ const check = (ok, message = '扫码信息无效。', status = 400) => {
 };
 const current = (row) => row?.until > Date.now();
 const expiry = '本次扫码已过期，请回电脑重新核价。';
-const bytes = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
 
 async function start(bridge, buyer, body) {
   const {
@@ -33,30 +26,13 @@ async function start(bridge, buyer, body) {
     '报价已过期，请重新核价。',
     409,
   );
-  check(
-    q.fileCount > 0 && q.fileCount <= 300 && q.pages <= 300,
-    '微信单次最多购买 300 个文件，请分批勾选。',
-    413,
-  );
+  const ref = { id: q.manifest, pages: q.pages, count: q.fileCount };
+  check(validRef(ref, q.fileCount), '文件数量或清单无效，请重新核价。', 413);
   check(await bridge.allow('web:qr:' + buyer.key, 30), '生成次数过多，请稍后重试。', 429);
-  const files = [];
-  for (let i = 1; i <= q.pages; i++) {
-    const part = await storage.get('selection:' + q.manifest + ':' + i);
-    check(current(part) && part.files?.length, expiry, 410);
-    for (const file of part.files) files.push({ ...file, id: file.path });
-  }
-  const size = files.reduce((n, f) => n + f.size, 0);
-  const amountCents = files.length === 1 ? filePackage.priceCents : sharePrice(size);
-  check(
-    files.length === q.fileCount &&
-      size === q.size &&
-      amountCents === q.amountCents &&
-      body.expectedCents === amountCents,
-    '清单或金额已变化，请重新核价。',
-    409,
-  );
-  const selection = { path: q.path, snapshot: q.snapshot, name: q.name, files };
-  check(bytes(selection) <= 47000, '所选文件路径过长，请分批勾选。', 413);
+  const size = q.size;
+  const amountCents = q.fileCount === 1 ? filePackage.priceCents : sharePrice(size);
+  check(amountCents === q.amountCents && body.expectedCents === amountCents, '金额已变化，请重新核价。', 409);
+  const selection = { path: q.path, snapshot: q.snapshot, name: q.name, ref };
   const scene = crypto.randomUUID().replaceAll('-', '');
   const image = await checkoutImage(bridge, scene);
   const until = Date.now() + 300000;
@@ -64,7 +40,7 @@ async function start(bridge, buyer, body) {
   const quote = {
     amountCents,
     size,
-    fileCount: files.length,
+    fileCount: q.fileCount,
     catalogProductId: productFor(amountCents, 0),
     live: true,
   };
@@ -94,13 +70,21 @@ export async function mobileCheckout(bridge, owner, action, body, authenticate) 
     return record;
   });
   const { selection, quote, number, until, orderId } = row;
+  check(validRef(selection.ref, quote.fileCount), '请在电脑重新生成小程序码。', 410);
   if (action === 'web-review') {
+    const page = body.page ?? 1;
+    const pages = selection.ref.pages;
+    check(Number.isInteger(page) && page >= 1 && page <= pages, '页码无效。');
+    check(pages === 1 || body.page !== undefined, '请使用支持分页核对的新版小程序。', 409);
+    const files = await manifestPage(storage, selection.ref, page);
     return {
+      page,
+      pages,
       quote,
       number,
       until,
       orderId,
-      files: selection.files.map((f) => ({ name: f.path.slice(selection.path.length + 1), size: f.size })),
+      files: files.map((f) => ({ name: f.path.slice(selection.path.length + 1), size: f.size })),
     };
   }
   check(
@@ -113,16 +97,18 @@ export async function mobileCheckout(bridge, owner, action, body, authenticate) 
   );
   check(!orderId, '已提交订单，请到「我的订单」核对。', 409);
   check(await bridge.allow('xpay:live:create:' + owner, 20), '下单频繁，请稍后再试。', 429);
+  const { paths, size } = await inspectManifest(storage, selection.ref, selection.path);
+  check(paths.length === quote.fileCount && size === quote.size, '清单已变化，请重新核价。', 409);
   const identity = await authenticate();
   const probe = await bridge.agent({
     action: 'bundle-link',
     path: selection.path,
     snapshot: selection.snapshot,
-    filePath: selection.files[0].path,
+    filePath: paths[0],
   });
   bridge.payments().safeDownload(probe.url);
   // Never bind on scan alone, even if the account already owns these files.
-  return createXpay(bridge, owner, identity, quote, selection, async (tx, order) => {
+  return createXpay(bridge, owner, identity, quote, { ...selection, paths }, async (tx, order) => {
     const latest = await load(tx, scene);
     check(latest.owner === owner && !latest.orderId, '请勿重复提交。', 409);
     latest.orderId = order.id;
@@ -172,7 +158,7 @@ export async function desktopCheckout(bridge, request, action, body) {
     if (!row.ticket) {
       row.ticket = await issueDownloadTask(
         tx,
-        { kind: 'xpay', owner: row.owner, order: paid.id, paths: paid.files.map((f) => f.path) },
+        { kind: 'xpay', owner: row.owner, order: paid.id, ref: paid.ref },
         paid.retryUntil,
       );
       row.until = paid.retryUntil;
@@ -181,7 +167,7 @@ export async function desktopCheckout(bridge, request, action, body) {
     return {
       status: 'paid',
       task: { ...row.ticket, path: paid.path, kind: 'share', endpoint: '/api/tools/downloads/file' },
-      files: paid.files,
+      ...(await taskContents(tx, paid.ref)),
       name: paid.name,
       order: { id: paid.id, live: true, retryUntil: paid.retryUntil },
     };

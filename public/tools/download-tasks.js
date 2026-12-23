@@ -27,6 +27,7 @@ export function prepareTask(task,files,origin,folder='Downloads-'+Date.now()+'-'
       safe.push(names.get(original));parent=original;
     }
     const url=new URL(task.endpoint,origin);url.searchParams.set('task',task.token);url.searchParams.set('path',file.path);
+    if(Number.isInteger(file.page)&&file.page>0)url.searchParams.set('page',String(file.page));
     if(!['https:','http:'].includes(url.protocol)||url.origin!==new URL(origin).origin)throw Error('任务地址无效。');
     return {relative:safe.join('\\'),size:file.size,url:url.href};
   });
@@ -223,10 +224,11 @@ try {
 Read-Host '按回车键关闭窗口' | Out-Null
 `;
 export function windowsTask(task){
-  const bytes=new TextEncoder().encode(JSON.stringify(task));let binary='';
-  for(const byte of bytes)binary+=String.fromCharCode(byte);
+  const bytes=new TextEncoder().encode(JSON.stringify(task)),blocks=[];
+  // Multiples of three keep intermediate base64 blocks free of padding.
+  for(let i=0;i<bytes.length;i+=24576)blocks.push(btoa(String.fromCharCode(...bytes.subarray(i,i+24576))));
   const bootstrap="$text=[IO.File]::ReadAllText($env:DOWNLOAD_TASK);$start='DOWNLOAD_'+'SCRIPT:';$end='DOWNLOAD_'+'TASK_DATA:';$a=$text.LastIndexOf($start)+$start.Length;$b=$text.LastIndexOf($end);& ([ScriptBlock]::Create($text.Substring($a,$b-$a)))";
-  return ['@echo off','setlocal DisableDelayedExpansion','set "DOWNLOAD_TASK=%~f0"','powershell.exe -NoProfile -Command "'+bootstrap+'"','exit /b %errorlevel%','DOWNLOAD_SCRIPT:',powershell.replaceAll('\n','\r\n'),'DOWNLOAD_TASK_DATA:',btoa(binary),''].join('\r\n');
+  return ['@echo off','setlocal DisableDelayedExpansion','set "DOWNLOAD_TASK=%~f0"','powershell.exe -NoProfile -Command "'+bootstrap+'"','exit /b %errorlevel%','DOWNLOAD_SCRIPT:',powershell.replaceAll('\n','\r\n'),'DOWNLOAD_TASK_DATA:',blocks.join(''),''].join('\r\n');
 }
 export function aria2Task(task){
   return task.entries.map(entry=>[entry.url,'  dir='+task.folder+(entry.relative.includes('\\')?'/'+entry.relative.slice(0,entry.relative.lastIndexOf('\\')).replaceAll('\\','/') : ''),'  out='+entry.relative.split('\\').at(-1),'  user-agent=pan.baidu.com','  continue=true','  auto-file-renaming=false','  allow-overwrite=false','  max-tries=3'].join('\n')).join('\n')+'\n';

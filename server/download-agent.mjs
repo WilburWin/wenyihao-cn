@@ -134,13 +134,27 @@ export function createShareImporter(auth,{statePath,fetcher=fetch,now=Date.now}=
     }else snapshots.set(snapshot,payload);
     return {path:relative,snapshot,size,fileCount:files.length,firstPath:files[0].path,name:'分享链接 · '+files.length+' 个文件'};
   }
+  // Snapshots are content-addressed. Keep just the last verified inventory in memory:
+  // a 50,000-file download must not parse the entire JSON file 50,000 times.
+  let latestSnapshot;
+  async function readSnapshot(snapshot){
+    if(latestSnapshot?.id===snapshot)return latestSnapshot.pending;
+    const pending=(async()=>{
+      let payload;
+      try{payload=statePath?await readFile(statePath+'/bundle-'+snapshot+'.json','utf8'):snapshots.get(snapshot);}
+      catch{throw new ImportFailure('SHARE_UNAVAILABLE');}
+      if(typeof payload!=='string'||createHash('sha256').update(payload).digest('hex')!==snapshot)throw new ImportFailure('SHARE_UNAVAILABLE');
+      const data=JSON.parse(payload);
+      return {...data,byPath:new Map(data.files.map(f=>[f.path,f]))};
+    })();
+    latestSnapshot={id:snapshot,pending};
+    try{return await pending;}catch(error){if(latestSnapshot?.pending===pending)latestSnapshot=null;throw error;}
+  }
   async function inventoryFile(message){
     await load();const {relative,absolute}=inventoryRoot(message.path);
     if(!/^[a-f0-9]{64}$/.test(message.snapshot||''))throw new ImportFailure('SHARE_INVALID');
     const selected=normalizePath(message.filePath);if(!selected.startsWith(relative+'/'))throw new ImportFailure('SHARE_INVALID');
-    let payload;try{payload=statePath?await readFile(statePath+'/bundle-'+message.snapshot+'.json','utf8'):snapshots.get(message.snapshot);}catch{throw new ImportFailure('SHARE_UNAVAILABLE');}
-    if(typeof payload!=='string'||createHash('sha256').update(payload).digest('hex')!==message.snapshot)throw new ImportFailure('SHARE_UNAVAILABLE');
-    const data=JSON.parse(payload),file=data.root===relative&&data.files.find(f=>f.path===selected);
+    const data=await readSnapshot(message.snapshot),file=data.root===relative&&data.byPath.get(selected);
     if(!file)throw new ImportFailure('SHARE_UNAVAILABLE');
     const metadata=await api('multimedia',{method:'filemetas',fsids:JSON.stringify([Number(file.id)]),dlink:'0'});
     const actual=metadata.list?.[0];
@@ -150,9 +164,7 @@ export function createShareImporter(auth,{statePath,fetcher=fetch,now=Date.now}=
   async function inventoryFiles(message){
     await load();const {relative}=inventoryRoot(message.path),page=message.page??1;
     if(!/^[a-f0-9]{64}$/.test(message.snapshot||'')||!Number.isInteger(page)||page<1||page>500)throw new ImportFailure('SHARE_INVALID');
-    let payload;try{payload=statePath?await readFile(statePath+'/bundle-'+message.snapshot+'.json','utf8'):snapshots.get(message.snapshot);}catch{throw new ImportFailure('SHARE_UNAVAILABLE');}
-    if(typeof payload!=='string'||createHash('sha256').update(payload).digest('hex')!==message.snapshot)throw new ImportFailure('SHARE_UNAVAILABLE');
-    const data=JSON.parse(payload);if(data.root!==relative)throw new ImportFailure('SHARE_UNAVAILABLE');
+    const data=await readSnapshot(message.snapshot);if(data.root!==relative)throw new ImportFailure('SHARE_UNAVAILABLE');
     return {path:relative,page,total:data.files.length,files:data.files.slice((page-1)*100,page*100).map(({path,name,size})=>({path,name,size}))};
   }
   async function perform(input,key){
