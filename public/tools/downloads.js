@@ -117,6 +117,7 @@ $('download-reselect').addEventListener('click',()=>selectedOrder?reselectPaidOr
 $('aria2-download').addEventListener('click',()=>{if(selected){saveTask(selected,'aria2');$('download-feedback').textContent=mobileDevice()?'已保存 aria2 任务，请使用支持任务文件及自定义 User-Agent 的本地下载器打开；普通浏览器无法执行。':'已保存 aria2 任务。在任务文件所在目录运行：aria2c --input-file="'+selected.folder+'.aria2.txt"';}});
 window.addEventListener('pagehide',lock);
 function displayTask({task,files,name,order}){
+  $('download-reselect').hidden=!!order?.live;
   selectedOrder=order||null;$('download-kind').textContent=order?'已付款':'朋友任务';
   selected=prepareTask(task,files,location.origin);$('download-title').textContent=name;
   $('download-summary').textContent=`共 ${files.length} 个文件，保留子文件夹。文件由百度直达你的设备。`;
@@ -132,6 +133,11 @@ function displayTask({task,files,name,order}){
   $('direct-download').className='primary-button';$('aria2-download').className='secondary-button';
   document.querySelector('.advanced-download-methods').open=false;
   document.querySelector('.mobile-download-help').open=mobile;
+  if(order?.live){
+    $('download-feedback').textContent='微信付款已确认。点击「保存 CMD 任务」后，在 Windows 电脑运行。';
+    $('task-expiry').textContent='有效至 '+new Date(task.expiresAt).toLocaleString('zh-CN')+'。如需重新选择已购文件，请在易下载小程序「我的订单」中操作。';
+    showTask('download');$('direct-download').focus({preventScroll:true});return;
+  }
   status(mobile?'请在 Windows 电脑继续下载，手机订单可凭订单号恢复。':'下载任务已准备好，双击保存的 .cmd 文件即可批量下载。');showTask('download');if(!mobile)saveTask(selected);(mobile?(order?$('copy-download-order'):$('download-reselect')):$('direct-download')).focus({preventScroll:true});
 }
 async function downloadFolder(root=selectionRoot){

@@ -281,6 +281,19 @@ async function sandbox(t, live = false) {
       });
     if (u.pathname === '/cgi-bin/stable_token')
       return Response.json({ access_token: 'fixture-access', expires_in: 7200 });
+    if (u.pathname === '/wxa/getwxacodeunlimit') {
+      assert.equal(u.searchParams.get('access_token'), 'fixture-access');
+      const qr = JSON.parse(opts.body);
+      assert.match(qr.scene, /^[a-f0-9]{32}$/);
+      assert.deepEqual(qr, {
+        scene: qr.scene,
+        page: 'pages/checkout/checkout',
+        env_version: bridge.env.WX_XPAY_WEB_VERSION,
+        check_path: bridge.env.WX_XPAY_WEB_VERSION === 'release',
+        width: 430,
+      });
+      return new Response(new Uint8Array([255, 216, 255, 217]));
+    }
     assert.equal(u.searchParams.get('pay_sig'), mac(key, u.pathname + '&' + opts.body));
     assert.equal(u.searchParams.get('access_token'), 'fixture-access');
     const body = JSON.parse(opts.body);
@@ -560,4 +573,134 @@ test('live: platform transaction cannot fund two selections and expiry never ext
   await run('files', { orderId: id, page: 1 }, 403);
   await run('regenerate', { id: paid.taskId }, 403);
   assert.equal((await run('tasks')).list.length, 0);
+});
+
+async function checkout(t, version = 'trial') {
+  const ctx = await sandbox(t, true);
+  const { bridge } = ctx;
+  bridge.env.WX_XPAY_WEB_VERSION = version;
+  // No dependency on an Alipay signing key or a running Alipay merchant account.
+  delete bridge.env.ALIPAY_PRIVATE_KEY;
+  const original = bridge.agent;
+  bridge.agent = async (m) =>
+    m.action === 'inventory' ? { ...(await original(m)), size: 201 } : original(m);
+  bridge.agentOnline = () => true;
+  let cookie = '';
+  async function send(route, data = {}, status = 200, headers = {}) {
+    const r = await bridge.fetch(
+      new Request(origin + '/api/tools/' + route, {
+        method: 'POST',
+        headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: cookie, ...headers },
+        body: JSON.stringify(data),
+      }),
+    );
+    if (r.headers.has('set-cookie')) cookie = r.headers.get('set-cookie').split(';')[0];
+    const result = await r.json();
+    assert.equal(r.status, status, route + ' ' + result.message);
+    return result;
+  }
+  await send('payments/session');
+  await send('downloads/import', { link: 'https://pan.baidu.com/s/1AbCd', code: 'tEsT' });
+  const { quote } = await send('payments/quote', {
+    path: root,
+    rules: [
+      { path: root, selected: false },
+      { path: files[1].path, selected: true },
+    ],
+  });
+  assert.equal(quote.priceCents, 50);
+  const input = { version, quoteId: quote.id, expectedCents: 50 };
+  const code = (extra = {}, status = 200, headers) =>
+    send('mini/web-code', { ...input, ...extra }, status, headers);
+  const web = (scene, status = 200, headers) => send('mini/web-status', { scene }, status, headers);
+  const submit = (qr, extra = {}, status = 200) =>
+    ctx.run(
+      'web-order',
+      { scene: qr.scene, number: qr.number, loginCode: 'fresh', expectedCents: 50, env: 0, ...extra },
+      status,
+    );
+  return { ...ctx, send, code, web, submit };
+}
+test('web checkout: immutable quote, first scanner and original browser only, automatic delivery, revocation', async (t) => {
+  const { send, code, web, submit, run, rows, get, order } = await checkout(t);
+  const other = sandboxBuyer().cookie;
+  function sandboxBuyer() {
+    const cookie = '__Host-tool-buyer=' + 'c'.repeat(64);
+    rows.set('buyer:' + hash('c'.repeat(64)), { roots: [root], orders: [], until: Date.now() + 10000 });
+    return { cookie };
+  }
+  await code({}, 403, { Origin: 'https://other.example' });
+  await code({}, 409, { Cookie: other });
+  await code({ expectedCents: 1 }, 409);
+  await code({ version: 'release' }, 409);
+  const qr = await code(),
+    { scene } = qr;
+  assert.match(qr.number, /^[0-9]{6}$/);
+  assert.match(qr.image, /^data:image\/jpeg;base64,/);
+  await web(scene, 403, { Cookie: other });
+  await web(scene, 401, { Cookie: '' });
+  assert.equal((await web(scene)).status, 'waiting');
+  await submit(qr, {}, 403);
+  const review = await run('web-review', { scene });
+  assert.deepEqual(review.files, [{ name: 'dir/b.txt', size: 101 }]);
+  assert.equal(review.number, qr.number);
+  assert.equal((await web(scene)).status, 'scanned');
+  const alt = 'b'.repeat(64);
+  rows.set('mini:session:' + hash(alt), { owner: 'other', until: Date.now() + 60000 });
+  await run('web-review', { scene }, 403, alt);
+  await submit(qr, { loginCode: 'switch' }, 401);
+  await submit(qr, { env: 1 }, 409);
+  await submit(qr, { expectedCents: 1 }, 409);
+  const result = await submit(qr, { files: [files[0]], productId: 'dj5' });
+  assert.equal(JSON.parse(result.payData.signData).productId, 'dj0');
+  await submit(qr, {}, 409);
+  await send('mini/web-cancel', { scene }, 409);
+  const pending = await web(scene);
+  assert.equal(pending.status, 'pending');
+  assert.ok(!pending.task);
+  rows.get('mini:checkout:' + scene).nextCheck = 0;
+  await web(scene);
+  const ready = await web(scene);
+  assert.equal(ready.status, 'paid');
+  assert.equal(ready.order.id, result.order.id);
+  assert.equal(ready.files[0].path, files[1].path);
+  assert.equal(prepareTask(ready.task, ready.files, origin).entries.length, 1);
+  assert.equal((await web(scene)).task.token, ready.task.token);
+  await web(scene, 403, { Cookie: other });
+  assert.equal((await get(ready.task, files[0])).status, 403);
+  assert.equal((await get(ready.task, files[1])).status, 302);
+  assert.equal((await run('tasks')).list.length, 1);
+  order.status = 8;
+  await run('detail', { id: ready.order.id });
+  await web(scene, 410);
+  assert.equal((await get(ready.task, files[1])).status, 410);
+});
+test('web checkout: expiry and cancellation prevent late payment, no automatic access on scan of owned files', async (t) => {
+  const { send, code, web, submit, run, rows, bridge } = await checkout(t, 'release');
+  const review = (qr) => run('web-review', { scene: qr.scene });
+  const a = await code();
+  await review(a);
+  await send('mini/web-cancel', { scene: a.scene });
+  await submit(a, {}, 410);
+  await web(a.scene, 410);
+  const b = await code();
+  await review(b);
+  rows.get('mini:checkout:' + b.scene).until = Date.now() - 1;
+  await submit(b, {}, 410);
+  const c = await code();
+  await review(c);
+  const attempts = await Promise.all([submit(c).catch(() => null), submit(c).catch(() => null)]);
+  assert.equal(attempts.filter((r) => r?.payData).length, 1);
+  await reconcileXpay(bridge);
+  const d = await code();
+  await review(d);
+  assert.equal((await web(d.scene)).status, 'scanned');
+  const reuse = await submit(d);
+  assert.equal(reuse.existing, true);
+  assert.ok(!reuse.payData);
+  assert.equal((await web(d.scene)).status, 'pending');
+  assert.equal((await web(d.scene)).status, 'paid');
+  bridge.env.WX_XPAY_WEB_VERSION = 'off';
+  await code({}, 409);
+  assert.equal((await web(c.scene)).status, 'paid');
 });

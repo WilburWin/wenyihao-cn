@@ -1,5 +1,5 @@
 // Metadata-only bridge. This service must never fetch or relay file contents.
-import {xpayPush,reconcileXpay,paidSelection} from './mini-xpay.js';
+import {xpayPush,reconcileXpay,paidSelection,webVersion} from './mini-xpay.js';
 import {miniRequest} from './mini-tools.js';
 import {ToolPayments} from './tool-payments.js';
 import {issueDownloadTask,readDownloadTask} from './download-tasks.js';
@@ -178,7 +178,7 @@ export class DownloadBridge{
     const friend=permanent||!!temporary,payments=this.payments();
     if(supplied&&!friend)return reply({message:'访问码不正确、已过期或已撤销。'},401);
     if(!friend){
-      if(!payments.cfg.configured)return reply({message:'访问码不正确。'},401);
+      if(!payments.cfg.configured&&!webVersion(this.env))return reply({message:'访问码不正确。'},401);
       try{await payments.buyer(request);}catch{return reply({message:'请先输入访问码或开启按次下载。'},401);}
     }
     if(path.endsWith('/status'))return reply({online:this.agentOnline()});
@@ -203,7 +203,7 @@ export class DownloadBridge{
     }
     const action=path.endsWith('/import')?'import':path.endsWith('/list')?'list':'link';
     if(!friend){
-      if(action==='import'&&!payments.cfg.enabled)return reply({message:'暂不接受新的链接请求，已购订单仍可使用。'},503);
+      if(action==='import'&&!payments.cfg.enabled&&!webVersion(this.env))return reply({message:'暂不接受新的链接请求，已购订单仍可使用。'},503);
       if(action==='link')return reply({message:'此文件需要先购买下载授权。'},402);
       if(action==='list'&&!await payments.allowed(request,body.path))return reply({message:'仅可查看当前浏览器解析过的分享文件。'},403);
     }

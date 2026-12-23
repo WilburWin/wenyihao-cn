@@ -1,3 +1,4 @@
+import {webVersion} from './mini-xpay.js';
 import {AlipaySdk} from 'alipay-sdk';
 import {issueDownloadTask,readDownloadTask} from './download-tasks.js';
 import {isSelected} from '../public/tools/file-selection.js';
@@ -95,7 +96,7 @@ export class ToolPayments{
   async allowed(request,path){
     const buyer=await this.buyer(request,false);
     if(!buyer)return false;
-    if(this.cfg.enabled&&buyer.roots.some(root=>path===root||path.startsWith(root+'/')))return true;
+    if((this.cfg.enabled||webVersion(this.env))&&buyer.roots.some(root=>path===root||path.startsWith(root+'/')))return true;
     for(const id of buyer.orders){
       const order=await this.storage.get('order:'+id);
       if(order?.kind==='share'&&['paid','fulfilled'].includes(order.status)&&!order.refund&&order.paidAt+DAY>this.now()&&(path===order.path||path.startsWith(order.path+'/')))return true;
@@ -316,7 +317,7 @@ export class ToolPayments{
         if(!fresh||!['paid','fulfilled'].includes(fresh.status)||fresh.refund||fresh.paidAt+DAY<=this.now())throw failure('原订单当前不可下载。',403);
         return new Response(null,{status:302,headers:{Location:this.safeDownload(data.url),'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
       }
-      if(action==='config'&&request.method==='GET')return json({enabled:this.cfg.enabled,configured:this.cfg.configured,sandbox:this.cfg.sandbox,mobileMode:this.cfg.mobileMode,priceCents:PRICE,sharePricing:[{maxBytes:50e9,priceCents:100},{maxBytes:500e9,priceCents:200},{maxBytes:1000e9,priceCents:300},{maxBytes:null,priceCents:500}],message:this.cfg.enabled?'按文件 0.50 元，按分享链接 1–5 元。':'支付宝收款尚未开通，朋友访问码仍可使用。'});
+      if(action==='config'&&request.method==='GET')return json({...(webVersion(this.env)?{wechat:webVersion(this.env)}:{}),enabled:this.cfg.enabled,configured:this.cfg.configured,sandbox:this.cfg.sandbox,mobileMode:this.cfg.mobileMode,priceCents:PRICE,sharePricing:[{maxBytes:50e9,priceCents:100},{maxBytes:500e9,priceCents:200},{maxBytes:1000e9,priceCents:300},{maxBytes:null,priceCents:500}],message:this.cfg.enabled?'按文件 0.50 元，按分享链接 1–5 元。':'支付宝收款尚未开通，朋友访问码仍可使用。'});
       if(action==='notify')return await this.notify(request);
       if(action.startsWith('admin/')){if(!this.cfg.configured)throw failure('支付配置尚未完成。',503);return await this.admin(request,action);}
       if(action==='checkout'&&request.method==='GET'){
@@ -330,14 +331,15 @@ export class ToolPayments{
         const form=this.client.checkout(order).replace('</form>','<button type="submit">继续前往支付宝</button></form>');
         return new Response('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>正在前往支付宝</title><p>正在前往支付宝…</p><p>若未自动跳转，请点击下方按钮；请勿重复创建订单。</p>'+form+'</html>',{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action "+targets+' '+this.cfg.origin}});
       }
-      if(!this.cfg.configured||(!this.cfg.enabled&&!['session','recover','status','download','files','task','delete'].includes(action)))throw failure('支付宝收款尚未开通，暂不接受付款。',503);
+      const webAccess=webVersion(this.env)&&['session','quote'].includes(action);
+      if(!webAccess&&(!this.cfg.configured||(!this.cfg.enabled&&!['session','recover','status','download','files','task','delete'].includes(action))))throw failure('支付宝收款尚未开通，暂不接受付款。',503);
       if(new URL(request.url).origin!==this.cfg.origin||request.headers.get('Origin')!==this.cfg.origin)throw failure('来源验证失败。',403);
       if(request.method!=='POST')throw failure('请使用 POST。',405);
       const body=JSON.parse(await boundedText(request,action==='quote'?65536:2048)||'{}');
       if(action==='recover')return await this.recover(request,body);
       if(action==='session'){
         let buyer=await this.buyer(request,false),cookie;
-        if(!buyer){if(!this.cfg.enabled||body.restore===true)throw failure('当前浏览器没有订单记录，可输入完整订单号恢复下载。',401);({buyer,cookie}=await this.createBuyer());}
+        if(!buyer){if((!this.cfg.enabled&&!webAccess)||body.restore===true)throw failure('当前浏览器没有订单记录，可输入完整订单号恢复下载。',401);({buyer,cookie}=await this.createBuyer());}
         const orders=[];for(const id of buyer.orders){const order=await this.storage.get('order:'+id);if(order&&!order.hiddenAt)orders.push(this.publicOrder(order));}
         for(const item of buyer.recoveredOrders||[]){if(item.until<=this.now())continue;const order=await this.storage.get('order:'+item.id);if(order&&order.paidAt+DAY>this.now()&&!orders.some(row=>row.id===order.id))orders.push(this.publicOrder(order));}
         return json({ready:true,orders},200,cookie?{'Set-Cookie':cookie}:{});

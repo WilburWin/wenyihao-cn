@@ -1,3 +1,4 @@
+import { desktopCheckout, mobileCheckout } from './web-checkout.js';
 import {
   productFor,
   sandboxReady,
@@ -127,12 +128,12 @@ async function processMini(bridge, request) {
     { env } = bridge,
     storage = bridge.ctx.storage;
   check(request.method === 'POST', '请使用 POST。', 405);
-  const browser = ['pair', 'poll'].includes(action),
+  const browser = ['pair', 'poll', 'web-code', 'web-status', 'web-cancel'].includes(action),
     origin = request.headers.get('Origin');
   check(browser ? origin === url.origin : !origin || origin === url.origin, '来源验证失败。', 403);
   const ip = request.headers.get('CF-Connecting-IP') || 'local';
   const bucket =
-    action === 'poll'
+    action === 'poll' || action === 'web-status'
       ? 'poll'
       : action === 'login' || action === 'pair' || action === 'verify'
         ? 'auth'
@@ -147,6 +148,7 @@ async function processMini(bridge, request) {
   );
   const body = await readBody(request);
   if (action === 'payment-options') return { live: liveReady(env), sandbox: sandboxReady(env) };
+  if (browser && action.startsWith('web-')) return desktopCheckout(bridge, request, action, body);
   if (browser) return desktop(storage, action, body);
   if (action === 'login') return login(env, storage, body.code);
   const token = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('Authorization') || '')?.[1];
@@ -156,6 +158,19 @@ async function processMini(bridge, request) {
   const friendId = session.codeId || session.permanent;
   const base = 'mini:user:' + session.owner + ':',
     pay = bridge.payments();
+  if (action === 'web-review' || action === 'web-order') {
+    return mobileCheckout(bridge, session.owner, action, body, async () => {
+      const identity = await exchange(env, body.loginCode);
+      const latest = await storage.get(sessionKey);
+      check(
+        fresh(latest) && identity.owner === session.owner && latest.owner === session.owner,
+        '请使用原微信账号重新登录。',
+        401,
+      );
+      check(!(await activeFriend(bridge, latest)), '已启用朋友模式，请在电脑使用朋友码，无需付款。', 409);
+      return identity;
+    });
+  }
   if (action === 'logout') {
     await storage.delete(sessionKey);
     return {};

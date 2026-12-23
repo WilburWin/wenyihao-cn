@@ -82,7 +82,7 @@ async function schedule(tx) {
   const alarm = await tx.getAlarm?.();
   if (!alarm || alarm > next) await tx.setAlarm(next);
 }
-export async function createXpay(bridge, owner, wx, quote, selection) {
+export async function createXpay(bridge, owner, wx, quote, selection, bindCheckout) {
   const {
     env,
     ctx: { storage },
@@ -143,8 +143,11 @@ export async function createXpay(bridge, owner, wx, quote, selection) {
       if (
         previous?.owner === owner &&
         (active(previous) || (previous.status === 'pending' && previous.expiresAt > Date.now()))
-      )
+      ) {
+        if (bindCheckout) await bindCheckout(tx, previous);
         return previous;
+      }
+      if (bindCheckout) await bindCheckout(tx, row);
       await tx.put(row.selectionKey, { id, until: row.expiresAt });
       await tx.put(manifestKey(id), { files: selection.files, until: row.until });
     }
@@ -219,16 +222,13 @@ async function post(path, body, params = {}) {
   } catch {} // Never include the request URL, token or provider body in a user error.
   ensure(false, '微信支付服务连接失败，请稍后查单。');
 }
-async function invoke(bridge, path, input) {
+async function withToken(bridge, live, send) {
   const {
     env,
     ctx: { storage },
   } = bridge;
-  const live = input.env === 0;
   ensure(configured(env, live), '微信支付查单未配置。', 503);
   const key = prefix(live) + 'token:' + env.WX_MINI_APP_ID;
-  const body = JSON.stringify(input),
-    pay_sig = await sign(appKey(env, live), path + '&' + body);
   for (let attempt = 0; attempt < 2; attempt++) {
     let token = await storage.get(key);
     if (!token || token.until <= Date.now()) {
@@ -249,20 +249,80 @@ async function invoke(bridge, path, input) {
       token = { value: result.access_token, until: Date.now() + (result.expires_in - 120) * 1000 };
       await storage.put(key, token);
     }
-    const data = await post(path, body, { access_token: token.value, pay_sig });
+    const data = await send(token.value);
     if ([40001, 40014, 42001].includes(data.errcode)) {
       await storage.delete(key);
       continue;
     }
-    ensure(
-      data.errcode === 0,
-      '微信接口未确认订单' +
-        (Number.isSafeInteger(data.errcode) ? `（${data.errcode}）` : '') +
-        '，请稍后刷新。',
-    );
     return data;
   }
   ensure(false, '微信接口凭证已过期。');
+}
+async function invoke(bridge, path, input) {
+  const live = input.env === 0,
+    body = JSON.stringify(input);
+  ensure(configured(bridge.env, live), '微信支付查单未配置。', 503);
+  const pay_sig = await sign(appKey(bridge.env, live), path + '&' + body);
+  const data = await withToken(bridge, live, (access_token) => post(path, body, { access_token, pay_sig }));
+  ensure(
+    data.errcode === 0,
+    '微信接口未确认订单' +
+      (Number.isSafeInteger(data.errcode) ? `（${data.errcode}）` : '') +
+      '，请稍后刷新。',
+  );
+  return data;
+}
+export function webVersion(env) {
+  return liveReady(env) && ['trial', 'release'].includes(env.WX_XPAY_WEB_VERSION)
+    ? env.WX_XPAY_WEB_VERSION
+    : '';
+}
+export async function checkoutImage(bridge, scene) {
+  const env_version = webVersion(bridge.env);
+  ensure(env_version, '微信扫码支付未开放。', 503);
+  const result = await withToken(bridge, true, async (token) => {
+    try {
+      const response = await fetch(
+        'https://api.weixin.qq.com/wxa/getwxacodeunlimit?' + new URLSearchParams({ access_token: token }),
+        {
+          method: 'POST',
+          redirect: 'manual',
+          signal: AbortSignal.timeout(12000),
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            scene,
+            page: 'pages/checkout/checkout',
+            env_version,
+            check_path: env_version === 'release',
+            width: 430,
+          }),
+        },
+      );
+      if (response.ok) {
+        const data = new Uint8Array(await response.arrayBuffer());
+        if (data.length < 512000) {
+          const format =
+            data[0] === 255 && data[1] === 216 ? 'jpeg' : data[0] === 137 && data[1] === 80 ? 'png' : null;
+          if (format) {
+            let raw = '';
+            for (let i = 0; i < data.length; i += 8192)
+              raw += String.fromCharCode(...data.subarray(i, i + 8192));
+            return { image: 'data:image/' + format + ';base64,' + btoa(raw) };
+          }
+          const error = JSON.parse(new TextDecoder().decode(data));
+          return { errcode: error.errcode };
+        }
+      }
+    } catch {} // Never log the token-bearing URL or response.
+    ensure(false, '小程序码生成失败，请稍后重试。');
+  });
+  ensure(
+    result.image,
+    '微信暂时无法生成小程序码' +
+      (Number.isSafeInteger(result.errcode) ? '（' + result.errcode + '）' : '') +
+      '。',
+  );
+  return result.image;
 }
 async function load(storage, id, owner) {
   ensure(isSandboxId(id) || isLiveId(id), '微信订单号无效。', 400);

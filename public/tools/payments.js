@@ -1,7 +1,9 @@
+import {initWebCheckout,openWebCheckout} from './web-checkout.js';
 import {showWorkspace,showTask,visibleRows,setBusy,workspace} from './workspace.js';
 import {chooseOrderFiles,clearOrderFiles} from './order-files.js';
 const $=id=>document.getElementById(id);
 const mobileDevice=()=>/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const wechatAvailable=()=>!mobileDevice()&&(settings.wechat==='release'||(settings.wechat==='trial'&&new URL(location.href).searchParams.get('wxpay')==='trial'));
 const mobileTrial=new URL(location.href).searchParams.get('mobile_payment')==='try';
 let settings={enabled:false,configured:false},callbacks={},active=null,file=null,poll,busy=false,delivering=false;
 let orders=[],orderOffset=0,guestRequest=null,restoring=false,recovering=false;
@@ -68,7 +70,7 @@ function openPaymentWindow(event){
   status('请在支付窗口完成付款，本页会自动核对结果。窗口关闭后也可点击“查询付款”。');
  }catch{status('支付窗口未能打开。请允许本站弹出窗口，再点击付款；当前订单和页面已保留。');}
 }
-export function clearPaymentSelection(){stop();clearOrderFiles();active=null;file=null;$('payment-checkout').hidden=true;$('create-order').hidden=true;$('retry-quote').hidden=true;$('reselect-order').hidden=true;}
+export function clearPaymentSelection(){stop();$('wx-order').hidden=true;clearOrderFiles();active=null;file=null;$('payment-checkout').hidden=true;$('create-order').hidden=true;$('retry-quote').hidden=true;$('reselect-order').hidden=true;}
 export function choosePaidFile(value){
  const covering=orders.find(order=>order.kind==='share'&&value.path.startsWith(order.path+'/')&&!order.refundPending&&((['paid','fulfilled'].includes(order.status)&&order.retryUntil>Date.now())||(order.status==='pending'&&order.expiresAt>Date.now())));
  if(covering){clearPaymentSelection();file=value;showOrder(covering);if(['paid','fulfilled'].includes(covering.status))retrieve({choose:true,preferredPath:value.path});else check(false);return;}
@@ -90,10 +92,15 @@ export async function choosePaidSelection(path,rules){
   const quote=data.quote;Object.assign(chosen,{quoteId:quote.id,name:quote.name,priceCents:quote.priceCents});
   $('payment-file').textContent=quote.name;priceDisplay(quote.priceCents,chosen.kind,` 本次${rules?'勾选':'购买'} ${quote.fileCount} 个文件，总大小 ${(quote.size/1e9).toLocaleString('zh-CN',{maximumFractionDigits:3})} GB。按 1GB＝10亿字节计算。`);
   $('file-selection-summary').textContent=`已选 ${quote.fileCount} 个文件 · ${(quote.size/1e9).toLocaleString('zh-CN',{maximumFractionDigits:3})} GB`;
-  $('create-order').hidden=false;$('create-order').disabled=false;status('金额已核对。确认后创建订单，再前往支付宝付款。');
+  chosen.quote=quote;
+  const wx=wechatAvailable()&&rules&&quote.fileCount<=300;
+  $('wx-order').hidden=!wx;$('wx-order').textContent='微信扫码支付 · '+money(quote.priceCents);
+  $('create-order').hidden=!settings.enabled;$('create-order').disabled=false;
+  if(wx)$('create-order').textContent='支付宝 · '+money(quote.priceCents);
+  status(wx?(settings.wechat==='trial'?'体验版使用真实支付。请扫码核对金额，付款后本页自动显示任务。':'用微信扫一扫打开易下载，付款后本页自动显示下载任务。'):settings.enabled?'金额已核对。确认后创建订单，再前往支付宝付款。':'微信单次最多购买 300 个文件，请分批勾选。');
  }catch(error){if(file===chosen){$('checkout-amount').textContent='—';status(error.message+' 可重新核价，此时不会收费。');$('retry-quote').hidden=false;}}
 }
-function showOrder(order,reveal=true){
+function showOrder(order,reveal=true){$('wx-order').hidden=true;
  if(hiddenOrders.has(order.id))return;
  const index=orders.findIndex(value=>value.id===order.id);if(index<0)orders.unshift(order);else orders[index]=order;renderOrders();
  active=order;$('payment-file').textContent=order.name;
@@ -209,13 +216,21 @@ async function resumePaymentReturn(id){
  }
 }
 export async function startPaidSession(){
- if(!settings.enabled)throw Error(settings.message||'按次下载暂不可用，请稍后重试。');
+ if(!settings.enabled&&!wechatAvailable())throw Error(settings.message||'按次下载暂不可用，请稍后重试。');
  if(guestRequest)return guestRequest;
  setBusy('session',true);guestRequest=session();
  try{return await guestRequest;}finally{guestRequest=null;setBusy('session',false);}
 }
 export async function initPayments(options){
  callbacks=options;
+ initWebCheckout(data=>{
+   callbacks.onTask(data);
+   $('wx-order').hidden=true;$('create-order').hidden=true;
+   status('微信已确认付款，请前往下载文件保存任务。');
+ });
+ $('wx-order').addEventListener('click',()=>{
+  if(!busy&&file?.quote&&wechatAvailable())openWebCheckout(file.quote,settings.wechat);
+ });
  $('retry-quote').addEventListener('click',()=>{if(file)choosePaidSelection(file.path,file.rules);});
  $('buy-whole-link').addEventListener('click',()=>{if(file)choosePaidShare(file.path);});
  $('copy-payment-order').addEventListener('click',()=>{if(active)copyOrderId(active.id,'payment-copy-status');});
@@ -253,9 +268,9 @@ export async function initPayments(options){
  $('payment-config-retry').disabled=true;$('payment-config-retry').hidden=true;
  try{
   const response=await fetch('/api/tools/payments/config',{cache:'no-store',signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error();settings=await response.json();
-  $('guest-start').disabled=!settings.enabled;$('guest-start').textContent=settings.enabled?'粘贴链接开始 →':'收款尚未开通';$('restore-orders').hidden=!settings.configured;
+  const available=settings.enabled||wechatAvailable();$('guest-start').disabled=!available;$('guest-start').textContent=available?'粘贴链接开始 →':'收款尚未开通';$('restore-orders').hidden=!settings.configured;
   $('recover-order-submit').disabled=!settings.configured;
-  $('payment-availability').textContent=settings.sandbox?'当前为支付宝沙箱测试，不收取真实资金。':settings.enabled?'':settings.message;
+  $('payment-availability').textContent=wechatAvailable()?(settings.wechat==='trial'?'微信体验版联调 · 使用真实支付':''):settings.sandbox?'当前为支付宝沙箱测试，不收取真实资金。':settings.enabled?'':settings.message;
   const id=new URL(location.href).searchParams.get('payment_order');if(id&&/^DL[a-f0-9]{32}$/.test(id)&&settings.configured)await resumePaymentReturn(id);
  }catch{
   settings={enabled:false,configured:false,message:'下载服务未连接，请点击“重新连接服务”后重试。'};
