@@ -1,0 +1,332 @@
+import {CAPACITY,titles,specialFor,pledges,GIFT,BUY_IN} from '../public/games/poker/rules.js';
+export {BUY_IN};
+import {career,borrowed,paid,crowned,startFilm,move,timed,record,report,social,relationships} from './poker-life.js';
+export const titleOf=stack=>titles.find(([min])=>stack>=min)[1];
+import {best,compare,handName} from '../public/games/poker/evaluate.js';
+export {best,compare,handName,five} from '../public/games/poker/evaluate.js';
+const rank=c=>c%13+2,suit=c=>Math.floor(c/13);
+function shuffled(){
+  const a=Array.from({length:52},(_,i)=>i);
+  const word=new Uint32Array(1);
+  for(let n=a.length;n>1;n--){
+    do{crypto.getRandomValues(word);}while(word[0]>=Math.floor(4294967296/n)*n);
+    const j=word[0]%n;
+    [a[n-1],a[j]]=[a[j],a[n-1]];
+  }
+  return a;
+}
+const sum=(a,fn)=>a.reduce((s,p)=>s+fn(p),0);
+export const pot=t=>sum(t.players,p=>p.total);
+function next(t,start,ok){
+  for(let k=1;k<=t.players.length;k++){
+    const i=(start+k)%t.players.length;
+    if(ok(t.players[i]))return i;
+  }
+  return -1;
+}
+const live=p=>!p.fold;
+const able=p=>live(p)&&p.stack>0;
+export function log(t,text,type='action'){
+  t.log.unshift({text,type,id:++t.serial,hand:t.hand});
+  if(t.log.length>80)t.log.pop();
+}
+export function table(){
+  return {players:[],hand:0,dealer:-1,board:[],turn:-1,stage:'waiting',log:[],serial:0,awards:[],big:100,bet:0};
+}
+export function addPlayer(t,name,bot=false){
+  if(t.players.length>=CAPACITY)throw Error('房间已满');
+  const p={name,bot,life:career(),loans:[],returning:0,badges:[],streak:0,stack:BUY_IN,cards:[],total:0,in:0,fold:false,last:'',title:titleOf(BUY_IN)};
+  t.players.push(p);
+  return p;
+}
+function honors(t){
+  for(const p of t.players){
+    const title=!p.stack&&!p.fold&&['betting','runout'].includes(t.stage)?'倾囊':titleOf(p.stack);
+    if(p.title===title)continue;
+    p.title=title;
+    log(t,p.name+' 获得「'+title+'」','honor');
+  }
+}
+// Only publish the regret badge, never a folded hand's rank or cards.
+function achievements(t,scores){
+  const winning=t.board.length===5?t.players.reduce((high,p,i)=>{
+    if(p.fold)return high;
+    const score=(scores[i]||best([...p.cards,...t.board])).score;
+    return !high||compare(score,high)>0?score:high;
+  },null):null;
+  const names=['单骑','金对','双喜','三杰','顺风','花魁','福禄','四喜','天梯'];
+  for(const [i,p] of t.players.entries()){
+    p.streak=p.won?(p.streak||0)+1:0;
+    const regret=winning&&p.fold&&p.cards.length&&compare(best([...p.cards,...t.board]).score,winning)>0;
+    if(!regret&&!p.won&&!(scores[i]?.score[0]>=4))continue;
+    const earned=[];
+    p.badges??=[];
+    function give(kind,name,why){
+      if(p.badges.some(b=>b.name===name))return;
+      const badge={kind,name,why,hand:t.hand};
+      p.badges.unshift(badge);
+      earned.push(name);
+    }
+    if(regret){
+      p.regretAt=t.hand;
+      give('event','悔断肠','公共牌发齐后才发现，弃掉的牌本能独赢。');
+    }
+    else if(scores[i]){
+      const score=scores[i].score;
+      give('hand',handName(score)==='皇家同花顺'?'皇者':names[score[0]],
+        p.won?'以'+handName(score)+'赢得底池':'摊牌亮出'+handName(score));
+    }else give('event','空城','未摊牌就拿下底池');
+    if(p.won)victoryBadges(t,p,i,give);
+    if(earned.length)log(t,p.name+' 解锁「'+earned.join('」「')+'」','honor');
+  }
+}
+function victoryBadges(t,p,i,give){
+    if(t.hand===1)give('event','头彩','拿下本桌第一手');
+    if(p.streak===2)give('event','连胜','连续两手获胜');
+    if(p.streak===3)give('event','三连','连续三手获胜');
+    if(p.last==='全下')give('event','逆袭','全下后赢得底池');
+    if(t.awards.some(a=>a.winners.length>1&&a.winners.includes(i)))give('event','分金','与其他玩家平分底池');
+    if(t.awards.length>1&&t.awards.every(a=>a.winners.length===1&&a.winners[0]===i))give('event','通吃','独赢主池和全部边池');
+    if(specialFor(t.hand))give('event','奇兵','赢得特殊牌局');
+
+}
+// A loan decision is possible only between hands. Never re-open a settled pot.
+const nextSeat=p=>p.stack>0||p.returning>0;
+function finishSettlement(t){
+  if(t.players.some(p=>p.offer)){t.stage='rebuy';return;}
+  const remaining=t.players.filter(nextSeat);
+  if(remaining.length>1){t.stage='result';return;}
+  t.stage='finished';
+  const champion=remaining[0];
+  champion.badges.unshift({name:'冠军',kind:'event',why:'独揽全桌筹码',hand:t.hand});
+  crowned(t,champion);
+  log(t,champion.name+' 成为本桌冠军','honor');
+}
+export function pawn(t,seat,id){
+  const p=t.players[seat];
+  if(t.stage!=='rebuy'||!p?.offer||p.stack||p.returning||p.bot)throw Error('当前不能借款');
+  if(id==='pass'){
+    log(t,p.name+' 选择观战','deal');
+  }else{
+    const offer=pledges.find(o=>o.id===id);
+    if(!offer||p.loans.some(l=>l.id===id))throw Error('抵押物不可用');
+    p.loans.push({id,principal:offer.amount,paid:false});
+    p.returning=offer.amount;
+    borrowed(t,p,offer);
+    p.badges.unshift({name:offer.mark,kind:'debt',hand:t.hand,
+      why:'抵押「'+offer.item+'」借入 '+offer.amount+' 枚虚拟筹码。'+offer.quip});
+    log(t,p.name+' 抵押「'+offer.item+'」，下一手 +'+offer.amount+'，获称「'+offer.mark+'」','honor');
+    if(p.loans.length===pledges.length){
+      p.badges.unshift({name:'家破人亡',kind:'debt',hand:t.hand,why:'本场已把四件道具全部抵押给黑心放贷人。'});
+      log(t,p.name+' 已押光家当，解锁「家破人亡」','honor');
+    }
+  }
+  p.offer=false;
+  finishSettlement(t);
+}
+export function expireOffers(t){
+  if(t.stage!=='rebuy')return;
+  for(const p of t.players)if(p.offer){
+    p.offer=false;
+    log(t,p.name+' 超时，转入观战席','deal');
+  }
+  finishSettlement(t);
+}
+function settleLoans(t){
+  for(const p of t.players){
+    const debt=sum(p.loans,l=>l.paid?0:l.principal);
+    if(debt&&p.stack>=BUY_IN+debt){
+      p.stack-=debt;
+      for(const loan of p.loans)loan.paid=true;
+      paid(t,p,debt);
+      if(!p.badges.some(b=>b.name==='上岸'))
+        p.badges.unshift({name:'上岸',kind:'event',hand:t.hand,why:'首次还清黑心放贷人的全部本金。'});
+      log(t,p.name+' 还清本金 '+debt+'，成功上岸','honor');
+    }
+    p.offer=!!(!p.bot&&!p.left&&p.loans.length<pledges.length&&!p.stack&&p.cards.length);
+  }
+}
+export function gift(t,from,to){
+  const p=t.players[from],q=t.players[to];
+  if(t.stage!=='result'||!p||!q||p===q||p.stack<=GIFT||!q.stack||p.gifted===t.hand)
+    throw Error('仅限结算后双方有余筹时赠送，每手一次');
+  p.stack-=GIFT;q.stack+=GIFT;p.gifted=t.hand;
+  social(t,from,to,'gift');
+  log(t,p.name+' 送给 '+q.name+' '+GIFT+' 枚筹码','deal');
+  honors(t);
+}
+function put(p,n){
+  p.stack-=n;p.in+=n;p.total+=n;
+}
+export function deal(t){
+  if(!['waiting','result'].includes(t.stage)||t.players.filter(nextSeat).length<2)throw Error('还不能发牌');
+  t.hand++;
+  for(const p of t.players)if(p.returning){
+    p.stack=p.returning;p.returning=0;
+    log(t,p.name+' 带着 '+p.stack+' 枚筹码返场','deal');
+  }
+  startFilm(t);
+  t.big=[100,150,200,300,400,600,800,1200,2000,4000][Math.min(9,Math.floor((t.hand-1)/8))];
+  const special=specialFor(t.hand);
+  if(special?.id==='double')t.big*=2;
+  t.deck=shuffled();t.board=[];t.awards=[];t.paid=0;t.show=false;t.stage='betting';
+  t.bet=t.raise=t.big;
+  t.dealer=next(t,t.dealer,p=>p.stack);
+  for(const p of t.players){
+    Object.assign(p,{fold:!p.stack,last:p.stack?'':'出局',total:0,in:0,acted:null,cards:[],won:0});
+  }
+  const small=t.players.filter(live).length===2?t.dealer:next(t,t.dealer,live);
+  const big=next(t,small,live);
+  const holeCount=special?.id==='triple'?3:2;
+  for(let i=0;i<holeCount;i++)for(let j=1;j<=t.players.length;j++){
+    const p=t.players[(t.dealer+j)%t.players.length];
+    if(live(p))p.cards.push(t.deck.pop());
+  }
+  for(const [i,blind,label] of [[small,t.big/2,'小盲'],[big,t.big,'大盲']]){
+    const p=t.players[i];
+    put(p,Math.min(blind,p.stack));p.last=label;move(t,p,label,p.in);
+  }
+  log(t,'第 '+t.hand+' 手 · '+t.players[t.dealer].name+' 坐庄 · 盲注 '+t.big/2+' / '+t.big,'deal');
+  if(special){
+    if(special.id==='flash')drawBoard(t);
+    log(t,'特别局 · '+special.name+' · '+special.rule,'deal');
+  }
+  advance(t,big);
+  if(t.stage==='betting'||t.stage==='runout')honors(t);
+}
+export function options(t){
+  if(t.stage!=='betting'||t.turn<0)return null;
+  const p=t.players[t.turn],max=p.in+p.stack;
+  const min=t.bet+t.raise;
+  const others=t.players.some(o=>o!==p&&able(o));
+  const open=p.acted===null||t.bet-p.acted>=t.raise;
+  return {call:Math.min(p.stack,Math.max(0,t.bet-p.in)),max,min:Math.min(max,min),
+    canRaise:others&&open&&max>t.bet};
+}
+export function act(t,seat,action,amount,automatic=false){
+  const o=options(t);
+  if(!o||seat!==t.turn)throw Error('还没轮到你');
+  const p=t.players[seat];
+  const previous=p.in;
+  if(action==='fold'){p.fold=true;p.last='弃牌';}
+  else if(action==='call'){
+    put(p,o.call);
+    p.last=!p.stack?'全下':o.call?'跟注':'过牌';
+  }else if(action==='raise'&&o.canRaise&&Number.isSafeInteger(amount)&&amount>=o.min&&amount<=o.max){
+    put(p,amount-p.in);
+    p.last=!p.stack?'全下':t.bet?'加注':'下注';
+    t.raise=Math.max(t.raise,amount-t.bet);t.bet=amount;
+  }else throw Error('无效的下注金额');
+  if(action==='raise'){p.raised=true;p.lastRaise=t.board.length;}
+  timed(t,p,automatic);
+  move(t,p,p.last,p.in-previous);
+  p.acted=t.bet;
+  log(t,p.name+' · '+p.last+(['弃牌','过牌'].includes(p.last)?'':' '+p.in));
+  advance(t,seat);
+  if(t.stage==='betting'||t.stage==='runout')honors(t);
+}
+function advance(t,after){
+  const active=t.players.filter(able);
+  if(t.players.filter(live).length===1)return settle(t);
+  // A single stack facing only all-ins can still call/fold, but not bet into an empty side pot.
+  if(active.length===1)t.bet=Math.max(...t.players.filter(live).map(p=>p.in));
+  t.turn=next(t,after,p=>able(p)&&(p.in<t.bet||p.acted===null&&active.length>1));
+  if(t.turn!==-1)return;
+  if(t.board.length===5)return settle(t);
+  if(active.length<2){t.stage='runout';t.show=true;return;}
+  street(t);
+}
+function drawBoard(t){
+  t.deck.pop();
+  const count=t.board.length?1:3;
+  for(let i=0;i<count;i++)t.board.push(t.deck.pop());
+}
+export function street(t){
+  if(t.board.length===5)return settle(t);
+  drawBoard(t);
+  t.bet=0;t.raise=t.big;
+  for(const p of t.players){
+    p.in=0;p.acted=null;
+    if(able(p))p.last='';
+  }
+  log(t,['','','','翻牌','转牌','河牌'][t.board.length],'deal');
+  if(t.stage==='betting')t.turn=next(t,t.dealer,able);
+}
+export function settle(t){
+  t.turn=-1;t.show=t.players.filter(live).length>1;t.paid=pot(t);
+  const scores=t.players.map(p=>t.show&&live(p)?best([...p.cards,...t.board]):null);
+  const levels=[...new Set(t.players.map(p=>p.total))].sort((a,b)=>a-b);
+  const pools=[];
+  let prev=0;
+  for(const level of levels){
+    if(!level)continue;
+    const contributors=t.players.filter(p=>p.total>=level);
+    const stakes=t.players.map(p=>p.total>=level?level-prev:0);
+    const amount=(level-prev)*contributors.length;
+    prev=level;
+    if(contributors.length===1){contributors[0].stack+=amount;t.paid-=amount;continue;}
+    const eligible=t.players.map((p,i)=>i).filter(i=>live(t.players[i])&&t.players[i].total>=level);
+    if(!eligible.length)throw Error('底池无人可领');
+    // Folded contributions alone don't form a new side pot. Round odd chips once per pot.
+    const last=pools.at(-1);
+    if(last&&last.eligible.length===eligible.length){
+      last.amount+=amount;last.stakes=last.stakes.map((v,i)=>v+stakes[i]);
+    }else pools.push({amount,eligible,stakes});
+  }
+  for(const {amount,eligible} of pools){
+    let winners=[eligible[0]];
+    for(const i of eligible.slice(1)){
+      const c=compare(scores[i].score,scores[winners[0]].score);
+      if(c>0)winners=[i];else if(!c)winners.push(i);
+    }
+    const distance=i=>(i-t.dealer+t.players.length-1)%t.players.length;
+    winners.sort((a,b)=>distance(a)-distance(b));
+    winners.forEach((i,n)=>{
+      const share=Math.floor(amount/winners.length)+(n<amount%winners.length?1:0);
+      t.players[i].stack+=share;t.players[i].won+=share;
+    });
+    t.awards.push({amount,winners});
+  }
+  t.stage='result';
+  for(const [k,a] of t.awards.entries()){
+    const names=a.winners.map(i=>t.players[i].name).join('、');
+    log(t,names+(a.winners.length>1?' 平分':' 赢得')+(k?'边池 '+k:'主池')+' · '+a.amount+
+      (t.show?' · '+handName(scores[a.winners[0]].score):''),'win');
+  }
+  achievements(t,scores);
+  record(t,scores,pools);
+  for(const p of t.players){p.in=0;p.total=0;}
+  settleLoans(t);
+  report(t);
+  honors(t);
+  finishSettlement(t);
+}
+// Decisions see only own cards and public board/bets, not the deck or rivals' cards.
+export function botMove(t){
+  const p=t.players[t.turn],o=options(t);
+  const [a,b,c]=p.cards.map(rank).sort((a,b)=>b-a);
+  const suited=p.cards.some((card,i)=>p.cards.slice(i+1).some(other=>suit(card)===suit(other)));
+  const post=best([...p.cards,...t.board]);
+  const strength=post?Math.min(.96,.22+post.score[0]*.17+post.score[1]/100):
+    (a===b||b===c) ? .75+a/70 : (a+b)/40+(suited?.13:0);
+  if(o.canRaise&&Math.random()<(strength**3+.025)*(p.acted===null?1:.12)){
+    return ['raise',Math.min(o.max,Math.max(o.min,t.bet+Math.round(pot(t)*.012)*50))];
+  }
+  if(o.call&&o.call/(pot(t)+o.call)+Math.random()*.36>strength+.16)return ['fold'];
+  return ['call'];
+}
+export function view(t,seat){
+  const players=t.players.map((p,i)=>{
+    const reveal=i===seat||t.show&&live(p);
+    const cards=reveal?p.cards:p.cards.map(()=>null);
+    const hand=reveal&&p.cards.length?best([...cards,...t.board]):null;
+    return {name:p.name,bot:p.bot,returning:p.returning,stack:p.stack,fold:p.fold,last:p.last,won:p.won||0,
+      privateBluff:i===seat?p.life.bluffHand:undefined,
+      title:p.title,featured:p.featured,pledged:p.loans.map(l=>l.id),badges:p.badges||[],in:p.in,committed:p.total,cards,hand:hand?handName(hand.score):'',best:hand?.cards};
+  });
+  const me=t.players[seat];
+  return {seat,players,links:me?relationships(me):{},revenge:t.revenge,paper:t.papers?.[0]?.hand,used:me?.loans.map(l=>l.id)||[],gifted:me?.gifted===t.hand,
+    debt:me?sum(me.loans,l=>l.paid?0:l.principal):0,canPawn:!!t.players[seat]?.offer,pending:t.players.filter(p=>p.offer).length,
+    show:!!t.show,turn:t.turn,hand:t.hand,dealer:t.dealer,board:t.board,log:t.log,stage:t.stage,
+    pot:t.paid||pot(t),big:t.big,bet:t.bet,awards:t.awards,actions:t.turn===seat?options(t):null};
+}

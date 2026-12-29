@@ -6,6 +6,7 @@ import {siteNetworkRequest} from './site-network.js';
 import {serverStatusRequest} from './server-status.js';
 import {downloadRequest} from './downloads.js';
 export {DownloadBridge} from './downloads.js';
+export {PokerRoom} from './poker-room.js';
 export {ServerStatus} from './server-status.js';
 export {Guestbook};
 const games = new Set(['go', 'mahjong', 'billiards']);
@@ -17,6 +18,12 @@ export default {
 };
 async function application(request, env, ctx) {
     const url = new URL(request.url);
+    // Separate from the peer relay: only this object holds the deck and the private hands.
+    if(/^\/api\/poker\/[1-9]\d{5}$/.test(url.pathname)){
+      if(request.headers.get('Upgrade')?.toLowerCase()!=='websocket')return new Response('WebSocket required',{status:426});
+      if(!allowedGameOrigin(request,env))return new Response('Origin rejected',{status:403});
+      return env.POKER.get(env.POKER.idFromName(url.pathname),{locationHint:'apac'}).fetch(request);
+    }
     if(url.pathname.startsWith('/api/tools/')||url.pathname.startsWith('/_backend/'))return downloadRequest(request,env);
     if(url.pathname==='/api/status'||url.pathname.startsWith('/api/status/'))return serverStatusRequest(request,env);
     // Photo wall is paused; keep its source files for the next redesign.

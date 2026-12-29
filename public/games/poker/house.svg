@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 120">
+<defs><linearGradient id="book"><stop stop-color="#7d0713"/><stop offset=".09" stop-color="#fb3834"/><stop offset=".13" stop-color="#8c0214"/><stop offset=".17" stop-color="#cc1724"/><stop offset=".8" stop-color="#ac061a"/><stop offset="1" stop-color="#700111"/></linearGradient></defs>
+<g transform="rotate(-11 90 60)">
+<rect x="48" y="9" width="86" height="105" rx="5" fill="#520914"/>
+<rect x="51" y="7" width="82" height="104" rx="4" fill="#ffd2a1"/>
+<rect x="46" y="4" width="86" height="105" rx="4" fill="url(#book)" stroke="#e34332"/>
+<g fill="#ffdf76" text-anchor="middle" font-family="SimSun,serif" font-weight="bold">
+<text x="93" y="23" font-size="8">中华人民共和国</text>
+<circle cx="93" cy="46" r="14" fill="none" stroke="#ffda5b" stroke-width="2"/>
+<path d="M80 44Q80 57 93 60Q106 57 106 44L101 57L108 63L93 59L78 63L85 57Z"/>
+<text x="93" y="43" font-size="10">★</text>
+<path d="M82 52H104L100 50V48H103L93 44L83 48H86V50Z"/>
+<text x="93" y="80" font-size="12">房屋所有权证</text>
+<text x="93" y="99" font-size="7" letter-spacing="2">游戏道具</text>
+</g></g></svg>

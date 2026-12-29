@@ -1,0 +1,32 @@
+激情拉斯维加斯 / Sound credits
+Local MP3 sprites: clips trimmed, normalized, faded, downmixed and resampled at 32 kHz.
+Cue positions in samples.js. Original source packs below are listed as CC0:
+https://creativecommons.org/publicdomain/zero/1.0/
+
+table / stage
+Kenney Vleugels (Kenney.nl), Casino Audio 1.1, 54 clips
+https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips
+Kenney, Interface Sounds (selected)
+https://opengameart.org/content/interface-sounds
+Brian MacIntosh, Metal Impact Sounds
+https://opengameart.org/content/metal-impact-sounds
+
+hall
+eXpl0it3r, Applause in a Large Hall or Church
+https://opengameart.org/content/applause-in-a-large-hall-or-church
+StarNinjas, Crowd Shouting/Speaking Ambience
+https://opengameart.org/content/crowd-shoutingspeaking-ambience
+
+voices
+AntumDeluge, Evil Laugh, Evil Laugh 2
+https://opengameart.org/content/evil-laugh
+https://opengameart.org/content/evil-laugh-2
+WeaponGuy, Sinister Laugh
+https://opengameart.org/content/sinister-laugh
+cicifyre, Bright Female & Mature Female, reactions
+https://opengameart.org/content/voice-clip-packs-for-visual-novels-and-rpgs
+EZduzziteh, Squish Sounds Effects
+https://opengameart.org/content/squish-sounds-effects
+
+Jazz score, musical stings, sub impacts and heartbeat are synthesized locally.
+No sampled music. No live microphone or speech service.

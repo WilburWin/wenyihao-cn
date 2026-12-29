@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 120" stroke-linejoin="round">
+<defs>
+<linearGradient id="fur"><stop stop-color="#713d21"/><stop offset=".17" stop-color="#d5a469"/><stop offset=".23" stop-color="#61331e"/><stop offset=".46" stop-color="#d5a162"/><stop offset=".54" stop-color="#4e2419"/><stop offset=".79" stop-color="#be824a"/><stop offset="1" stop-color="#61331e"/></linearGradient>
+<pattern id="hide" width="16" height="10" patternUnits="userSpaceOnUse"><rect width="16" height="10" fill="#0b1714"/><rect x=".5" width="15" height="9" rx="3" fill="#235546"/><path stroke="#608877" d="M2 4L4 2H13"/></pattern>
+<filter id="fluff" x="-20%" y="-20%" width="140%" height="140%"><feTurbulence baseFrequency=".24 .09" numOctaves="3" result="noise"/><feDisplacementMap in="SourceGraphic" in2="noise" scale="11"/></filter>
+</defs>
+<g filter="url(#fluff)" stroke="#5c301d" stroke-width="2">
+<path fill="url(#fur)" d="M39 20L64 9H101L126 22L146 85L124 94L111 52L120 105Q84 115 41 104L50 49L39 91L14 84Z"/>
+<path fill="#361a11" d="M57 9L80 58L105 8Z"/>
+<path fill="#f4cea1" stroke="#d19867" d="M45 18L63 4L81 55L103 4L119 20L111 32L117 37L81 70L40 32L51 33Z"/>
+<path fill="#e9be8b" d="M43 89L118 93L120 107L39 106ZM15 71L44 79L39 91L11 85Z"/>
+</g>
+<path fill="none" stroke="#0e241c" stroke-width="6" d="M112 69Q113 26 143 49Q150 54 149 69"/>
+<path fill="none" stroke="#88a683" stroke-width="1.5" d="M112 69Q113 26 143 49Q150 54 149 69"/>
+<path fill="url(#hide)" stroke="#081c16" stroke-width="3" d="M97 63L162 63L172 110L88 110Z"/>
+<path fill="url(#hide)" stroke="#c59a4f" stroke-width="2" d="M97 64L162 64L160 80L128 86L98 80Z"/>
+<g fill="#f7d681" stroke="#996230"><rect x="122" y="78" width="15" height="11" rx="2"/><circle cx="112" cy="65" r="4"/><circle cx="149" cy="65" r="4"/></g>
+</svg>

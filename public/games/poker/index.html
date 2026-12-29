@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>德州扑克 · 激情拉斯维加斯</title>
+  <link rel="stylesheet" href="./table.css">
+  <link rel="stylesheet" href="./vegas.css">
+  <link rel="stylesheet" href="./cinema.css">
+  <script type="module" src="./game.js"></script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="logo" viewBox="0 0 40 44"><path fill="currentColor" stroke="none" fill-rule="evenodd" d="M20 1C17 9 1 15 1 25C1 36 12 38 18 31Q18 38 11 42H29Q22 38 22 31C28 38 39 36 39 25C39 15 23 9 20 1ZM20 13L23 22 31 24 23 26 20 33 17 26 9 24 17 22Z"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="M20 12H4M11 5L4 12 11 19"/></symbol>
+    <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3ZM16 8Q20 12 16 16M19 5Q26 12 19 19"/></symbol>
+    <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3ZM16 9L22 15M22 9L16 15"/></symbol>
+    <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9A3 3 0 1 1 13 12Q12 12 12 14M12 17v.2"/></symbol>
+    <symbol id="history" viewBox="0 0 24 24"><path d="M3 11A9 9 0 1 1 6 19M3 6V11H8M12 7V12L15 15"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M7 12H17M12 7V17"/></symbol>
+    <symbol id="door" viewBox="0 0 24 24"><path d="M13 4H20V20H13M3 12H15M10 7L15 12 10 17"/></symbol>
+    <symbol id="practice" viewBox="0 0 24 24"><rect x="9" y="5" width="12" height="16" rx="2"/><path d="M6 18L2 6Q1 4 4 3L11 1 13 3M15 10L13 13 15 16 17 13Z"/></symbol>
+  </svg>
+  <header>
+    <a class="icon" id="exit" aria-label="返回游戏厅" href="/games/"><svg><use href="#back"/></svg></a>
+    <div class="brand"><svg><use href="#logo"/></svg>激情拉斯维加斯</div>
+    <button id="room" hidden title="复制邀请链接"></button>
+    <button id="special" hidden></button>
+    <button id="honors" aria-label="本场荣誉榜" hidden><svg viewBox="0 0 24 24"><path d="M6 3h12v4q0 8-6 8T6 7zM6 5H2q0 7 5 7m11-7h4q0 7-5 7m-5 3v6m-5 0h10"/></svg><span>本场荣誉榜</span></button>
+    <div class="tools">
+      <button id="historyBtn" class="icon" hidden aria-label="牌局记录"><svg><use href="#history"/></svg></button>
+      <button id="audio" class="icon" aria-label="关闭音效"><svg><use href="#sound"/></svg></button>
+      <button id="rules" class="icon" title="游戏规则" aria-label="游戏规则"><svg><use href="#info"/></svg><span>游戏规则</span></button>
+    </div>
+  </header>
+  <main>
+    <div class="table">
+      <div class="leather"></div><div class="gold"></div><div class="cloth"></div>
+      <section id="lobby">
+        <div class="heading">
+          <div class="flourish"><svg><use href="#logo"/></svg></div>
+          <h1>德州扑克</h1>
+          <div class="english">TEXAS HOLD’EM</div>
+        </div>
+        <div id="art" aria-hidden="true"></div>
+        <div class="menu">
+          <div class="modes">
+            <button id="create" class="primary"><svg><use href="#plus"/></svg>创建房间</button>
+            <button id="join"><svg><use href="#door"/></svg>加入房间</button>
+            <button id="practiceBtn"><svg><use href="#practice"/></svg>人机练习</button>
+          </div>
+          <p>2–10 人牌桌<span>◆</span>每人 10,000 筹码<span>◆</span>无限注</p>
+        </div>
+      </section>
+      <section id="play" hidden>
+        <div id="seats"></div>
+        <div id="center"></div>
+      </section>
+    </div>
+  </main>
+  <footer id="intro">仅供娱乐 · 虚拟筹码仅限本场，不可购买或兑换</footer>
+  <footer id="dock" hidden>
+    <div id="notice" role="status"></div>
+    <div id="controls"></div>
+  </footer>
+  <div id="curtain" aria-hidden="true"></div>
+  <aside id="bulletin" aria-live="polite" hidden></aside>
+  <aside id="hostess" hidden></aside>
+  <button id="paperSlip" hidden>晚报</button>
+  <dialog id="panel">
+    <button class="close" aria-label="关闭">×</button>
+    <h2 id="panelTitle"></h2>
+    <div id="content"></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

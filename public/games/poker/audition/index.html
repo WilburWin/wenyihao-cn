@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>角色试听室 · 激情拉斯维加斯</title>
+  <link rel="stylesheet" href="../cinema.css">
+  <link rel="stylesheet" href="booth.css">
+</head>
+<body>
+<main>
+  <header>
+    <a href="../">‹　返回牌桌</a>
+    <b>♠　激情拉斯维加斯　♠</b>
+    <span>AI 合成配音</span>
+  </header>
+  <h1>角色试听室</h1>
+  <nav id="cast" aria-label="切换角色"></nav>
+  <section>
+    <div id="stage">
+      <div id="actor" aria-hidden="true"></div>
+      <svg id="mic" viewBox="0 0 94 155" aria-hidden="true">
+        <defs>
+          <linearGradient id="metal"><stop stop-color="#7a4121"/><stop offset=".22" stop-color="#fff0a1"/><stop offset=".42" stop-color="#d49541"/><stop offset=".74" stop-color="#ffe5a1"/><stop offset="1" stop-color="#874824"/></linearGradient>
+        </defs>
+        <g stroke="#311518" stroke-width="3" fill="url(#metal)">
+          <path d="M41 153V89H54V153"/>
+          <g transform="rotate(-13 47 50)">
+            <path d="M7 41H16V65A31 31 0 0 0 78 65V41H87V65A40 40 0 0 1 7 65Z"/>
+            <rect x="19" y="5" width="56" height="83" rx="22"/>
+            <path d="M28 26H66M27 36H67M27 46H67M27 56H67M28 66H66" stroke-width="6" stroke-linecap="round"/>
+            <path d="M42 7H52V86H42Z" stroke="none"/>
+          </g>
+        </g>
+      </svg>
+      <div id="plaque"><strong id="name"></strong><small id="role"></small></div>
+    </div>
+    <div id="desk">
+      <div class="row"><h2 id="take"></h2><span>英文配音 · 中文字幕</span></div>
+      <div id="voices" aria-label="本句表演"></div>
+      <blockquote id="line"></blockquote>
+      <div id="transport">
+        <button id="play" aria-label="播放"></button>
+        <div id="track">
+          <canvas id="wave" aria-hidden="true"></canvas>
+          <input id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="播放进度">
+        </div>
+        <time id="clock"></time>
+      </div>
+      <div class="row"><h2>切换场景</h2><button id="compare">连续播放</button></div>
+      <div id="scenes"></div>
+      <div id="status" role="status"></div>
+    </div>
+  </section>
+  <footer>
+    <span id="source">英文配音 · 中文字幕</span>
+    <button id="prompt">复制配音提示词</button>
+    <button id="load">导入本地录音</button><input id="file" type="file" accept="audio/*" hidden>
+    <button id="reset" hidden>恢复样带</button>
+  </footer>
+  <textarea id="manual" aria-label="配音提示词" readonly hidden></textarea>
+</main>
+<script src="booth.js" type="module"></script>
+</body>
+</html>

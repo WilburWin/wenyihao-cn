@@ -1,0 +1,8 @@
+激情拉斯维加斯 · 英文角色试听室
+语音合成：Qwen3-TTS-12Hz-1.7B-CustomVoice，模型许可 Apache-2.0。
+https://modelscope.cn/models/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+音频位于 ../sound/en/ ，英文脚本和表演说明见该目录 dialogue.js。
+金大牙 Ryan；荷官小姐 Serena；赌场经理 Uncle_Fu；
+赌场记者 Aiden；保安大哥 Dylan。各句按独立情境和情绪指令生成、选取并混音。
+本地 AI 合成对白，不是真人录音，不属于牌桌拟音的 CC0 清单。
+本地导入的录音仅在当前页面内试听，不上传或改写文件。

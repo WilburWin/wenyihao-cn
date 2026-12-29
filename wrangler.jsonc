@@ -13,6 +13,6 @@
     { "pattern": "rt.wenyihao.cn/*", "zone_name": "wenyihao.cn" }
   ],
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/realtime/*", "/api/*", "/network/*", "/photos", "/photos/*", "/_backend/*"] },
-  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "GameRoom" }, { "name": "GUESTBOOK", "class_name": "Guestbook" }, { "name": "STATUS", "class_name": "ServerStatus" }, { "name": "DOWNLOADS", "class_name": "DownloadBridge" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GameRoom"] }, { "tag": "v2-guestbook", "new_sqlite_classes": ["Guestbook"] }, { "tag": "v3-server-status", "new_sqlite_classes": ["ServerStatus"] }, { "tag": "v4-download-bridge", "new_sqlite_classes": ["DownloadBridge"] }]
+  "durable_objects": { "bindings": [{ "name": "POKER", "class_name": "PokerRoom" }, { "name": "ROOMS", "class_name": "GameRoom" }, { "name": "GUESTBOOK", "class_name": "Guestbook" }, { "name": "STATUS", "class_name": "ServerStatus" }, { "name": "DOWNLOADS", "class_name": "DownloadBridge" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GameRoom"] }, { "tag": "v2-guestbook", "new_sqlite_classes": ["Guestbook"] }, { "tag": "v3-server-status", "new_sqlite_classes": ["ServerStatus"] }, { "tag": "v4-download-bridge", "new_sqlite_classes": ["DownloadBridge"] }, { "tag": "v5-poker", "new_sqlite_classes": ["PokerRoom"] }]
 }

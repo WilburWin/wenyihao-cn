@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 120" stroke-linecap="round">
+<defs>
+ <linearGradient id="paint" x2=".14" y2="1"><stop stop-color="#ffe798"/><stop offset=".27" stop-color="#ffad09"/><stop offset=".46" stop-color="#ffde65"/><stop offset=".65" stop-color="#ff9809"/><stop offset=".87" stop-color="#c3510b"/><stop offset="1" stop-color="#ffbd19"/></linearGradient>
+ <linearGradient id="glass" x2=".75" y2="1"><stop stop-color="#102033"/><stop offset=".5" stop-color="#56718b"/><stop offset=".54" stop-color="#29384a"/><stop offset="1" stop-color="#171622"/></linearGradient>
+ <g id="rim">
+  <circle r="19" fill="#12111a" stroke="#302c35" stroke-width="3"/><circle r="14" stroke="#c9d4dc" fill="#15141b" stroke-width="2"/>
+  <path stroke="#da2e1f" stroke-width="5" d="M8 -4V5"/>
+  <path stroke="#bcc6d0" stroke-width="2" d="M0 -14V14M-14 0H14M-10 -10L10 10M10 -10L-10 10"/>
+  <circle r="4" fill="#ecb346" stroke="#333"/>
+ </g>
+</defs>
+<ellipse cx="89" cy="96" rx="85" ry="9" fill="#170c10" opacity=".8"/>
+<path fill="#171520" d="M8 83L26 97H86L165 82L160 55L25 64Z"/>
+<path fill="url(#paint)" stroke="#96450f" d="M6 86V73Q10 56 48 52L79 31Q93 23 117 28Q131 30 151 45L171 49L176 68L166 79Q164 50 149 52Q135 53 134 84L107 90Q106 63 90 62Q73 62 74 93Q28 99 6 86Z"/>
+<path fill="url(#glass)" d="M52 52L82 32L108 31L85 53ZM91 52Q116 17 144 46Z"/>
+<path fill="none" stroke="#f9e5a6" stroke-width="2" d="M62 43L80 31Q111 20 136 36M15 67L58 66L76 55Q87 51 101 57L143 50"/>
+<path fill="none" stroke="#96450f" d="M108 54L108 82L128 77L132 50M127 53L121 54M121 34L125 47"/>
+<path fill="#ffc028" stroke="#492819" d="M100 50Q106 39 113 46L111 52H99"/>
+<path fill="#151520" d="M7 76L18 79L20 88L9 85ZM24 80L48 81L45 90L23 88ZM52 79L72 75L67 89L50 90ZM157 47L173 50L174 55L163 54Z"/>
+<g fill="#e3faff" stroke="#453736" stroke-width="3"><ellipse cx="20" cy="63" rx="5" ry="8" transform="rotate(41 20 63)"/><ellipse cx="66" cy="64" rx="7" ry="10" transform="rotate(42 66 64)"/></g>
+<path stroke="white" stroke-width="2" d="M52 81L69 78M9 78L17 80"/>
+<use href="#rim" transform="translate(91 84) scale(.71 1)"/><use href="#rim" transform="translate(151 72) scale(.61 .91)"/>
+</svg>
