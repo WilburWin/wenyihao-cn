@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {handName,five,best,compare,table,addPlayer,deal,options,act,view,settle,street,titleOf,pot,pawn,expireOffers} from '../worker/poker-engine.js';
+import {handName,five,best,compare,table,addPlayer,deal,options,act,view,settle,street,titleOf,pot,pawn,repay,expireOffers} from '../worker/poker-engine.js';
 import {stacks} from '../public/games/poker/art.js';
 import {examples} from '../public/games/poker/guide.js';
 import {PokerRoom} from '../worker/poker-room.js';
@@ -305,14 +305,17 @@ function roomSetup(){
   const send=(ws,type,b={})=>room.receive(ws,{version:ws.last?.version,type,...b});
   return {room,client,send};
 }
-test('poker room: simultaneous pledge choices keep one deadline, survive reconnect and expire safely',async t=>{
+test('poker room: online pledges have no deadline and survive concurrent choices and reconnect',async t=>{
   const {room,client,send}=roomSetup();await Promise.resolve();
   t.after(()=>clearTimeout(room.timer));
   const a=client(),b=client(),c=client(),resume=client();
   send(a,'create',{name:'A'});send(b,'join',{name:'B'});send(c,'join',{name:'C'});
-  bustOthers(room.r.game);room.publish();
+  room.r.match='loans';bustOthers(room.r.game);room.publish();
   const {version,hand}=b.last,due=room.r.due;
   assert.equal(c.last.pending,2);
+  assert.equal(due,0);assert.equal(c.last.time,0);
+  room.tick();
+  assert.equal(b.last.canPawn,true);
   assert.throws(()=>send(b,'pawn',{version:version-1,hand,id:'car'}));
   assert.throws(()=>send(b,'pawn',{hand:hand-1,id:'car'}));
   send(b,'pawn',{hand,id:'car',amount:999999});
@@ -325,6 +328,9 @@ test('poker room: simultaneous pledge choices keep one deadline, survive reconne
   assert.equal(a.last.stage,'result');
   assert.equal(a.last.players[2].returning,10000);
   room.tick();
+  assert.equal(a.last.hand,1);
+  assert.equal(a.last.time,0);
+  for(const ws of [a,b,resume])send(ws,'ready',{hand,match:'loans',choice:0,value:true});
   assert.equal(a.last.hand,2);
   assert.equal(a.last.players[1].cards.length,2);
   const expired=build();bustOthers(expired);
@@ -414,6 +420,8 @@ test('poker room: host stays with the same player when seats change, bots take o
   assert.equal(c.last.stage,'result');
   assert.throws(()=>send(c,'next'));
   room.tick();
+  assert.equal(c.last.stage,'result');
+  send(c,'ready',{match:c.last.match,hand:1,choice:0,value:true});
   assert.equal(c.last.players[0].bot,true);
   assert.equal(c.last.hand,2);
   room.r.game.stage='finished';room.publish();
@@ -451,4 +459,179 @@ test('poker room: new props are whitelisted, throttled and never modify the game
     assert.throws(()=>react(kind));
   }
   assert.equal(room.r.version,version);assert.equal(room.r.due,due);assert.equal(snapshot(),before);
+});
+
+test('poker: repayment uses server principal, cannot reuse collateral or drain a seat',()=>{
+  const t=build(),p=t.players[1];
+  bustOthers(t);pawn(t,1,'rag');
+  assert.throws(()=>repay(t,1,'all'));
+  bustOthers(t);pawn(t,1,'car');deal(t);
+  act(t,t.turn,'fold');
+  const before=p.stack,paid=t.paid;
+  assert.throws(()=>repay(t,1,'all'));
+  assert.throws(()=>repay(t,1,'unknown'));
+  repay(t,1,'rag');
+  assert.equal(p.stack,before-3000);
+  assert.equal(view(t,1).debt,5000);
+  assert.equal(view(t,1).loans[0].paid,true);
+  assert.equal(p.badges.some(b=>b.name==='上岸'),false);
+  assert.throws(()=>repay(t,1,'rag'));
+  p.stack=5000;
+  assert.throws(()=>repay(t,1,'all'));
+  p.stack++;
+  repay(t,1,'all');
+  assert.equal(p.stack,1);assert.equal(view(t,1).debt,0);
+  assert.equal(t.paid,paid);assert.equal(p.title,titleOf(1));
+  assert.deepEqual(view(t,1).used,['rag','car']);
+  assert.ok(p.badges.some(b=>b.name==='上岸'));
+  assert.throws(()=>repay(t,1,'all'));
+});
+test('poker: a repayment reservation is private, cancellable and only applied after settlement',async t=>{
+  const {room,client,send}=roomSetup();await Promise.resolve();
+  t.after(()=>clearTimeout(room.timer));
+  const a=client(),b=client();
+  send(a,'create',{name:'A'});send(b,'join',{name:'B'});
+  const g=room.r.game;room.r.match='test';
+  bustOthers(g);pawn(g,1,'car');deal(g);room.publish();
+  const {version,hand}=b.last,request={version,hand,match:'test',id:'all',amount:1};
+  const before=g.players[1].stack,due=room.r.due;
+  assert.throws(()=>send(b,'repay',{...request,match:'old'}));
+  assert.throws(()=>send(b,'repay',{...request,version:version-1}));
+  send(b,'repay',request);
+  assert.equal(view(g,0).repayment,null);
+  assert.equal(view(g,1).repayment,'all');
+  assert.equal(g.players[1].stack,before);
+  assert.equal(room.r.version,version);assert.equal(room.r.due,due);
+  send(b,'repay',{...request,id:'cancel'});
+  assert.equal(view(g,1).repayment,null);
+  send(b,'repay',request);
+  act(g,1,'call');act(g,0,'fold');
+  assert.equal(g.players[1].stack,100);
+  assert.equal(view(g,1).debt,0);
+  assert.equal(view(g,1).repayment,null);
+});
+test('poker: insufficient settlement cancels repayment, disconnected offers alone can lapse',async t=>{
+  const {room,client,send}=roomSetup();await Promise.resolve();
+  t.after(()=>clearTimeout(room.timer));
+  const a=client(),b=client(),c=client();
+  send(a,'create',{name:'A'});send(b,'join',{name:'B'});send(c,'join',{name:'C'});
+  const g=room.r.game;
+  bustOthers(g);room.peers.delete(c);room.publish();
+  assert.ok(g.players[2].absentUntil>0);
+  g.players[2].absentUntil=Date.now()-1;room.tick();
+  assert.equal(g.players[2].offer,false);
+  assert.equal(b.last.canPawn,true);assert.equal(b.last.pending,1);
+  pawn(g,1,'rag');deal(g);repay(g,1,'all');
+  act(g,1,'fold');
+  assert.equal(view(g,1).skipped,true);assert.equal(view(g,1).repayment,null);
+  assert.equal(view(g,1).debt,3000);
+});
+
+async function friends(t,count=3,bots=0){
+  const f=roomSetup();await Promise.resolve();
+  t.after(()=>clearTimeout(f.room.timer));
+  const peers=Array.from({length:count},f.client);
+  peers.forEach((ws,i)=>f.send(ws,i?'join':'create',{name:'玩家'+i}));
+  f.send(peers[0],'start',{bots});
+  const vote=(ws,type='ready',value=true,s=ws.last)=>f.send(ws,type,{
+    match:s.match,hand:s.hand,choice:s.choice,version:s.version,value
+  });
+  return {...f,peers,vote};
+}
+test('friends: each hand requires fresh votes, simultaneous votes and cancellation are seat scoped',async t=>{
+  const {room,peers:[a,b,c],send,vote}=await friends(t);
+  assert.throws(()=>vote(a));
+  send(a,'action',{move:'fold'});send(b,'action',{move:'fold'});
+  const {hand,version}=a.last;
+  assert.deepEqual(a.last.lineup,{count:3,required:3,ready:0,spectate:false});
+  assert.equal(room.r.due,0);
+  const first=a.last;
+  vote(a);vote(a,'ready',false);
+  assert.throws(()=>vote(a,'ready',true,first));
+  assert.equal(a.last.lineup.ready,0);
+  assert.throws(()=>vote(c,'watchNext'));
+  const concurrent=[a,b,c].map(ws=>ws.last);
+  vote(a);vote(c,'ready',true,concurrent[2]);
+  room.tick();
+  assert.equal(a.last.hand,hand);
+  assert.equal(a.last.lineup.ready,2);
+  assert.ok(a.last.version>version);
+  vote(b,'ready',true,concurrent[1]);
+  assert.equal(a.last.hand,hand+1);
+  assert.equal(a.last.players.some(p=>p.ready),false);
+  assert.throws(()=>vote(a,'ready',true,first));
+});
+test('friends: heads-up roles persist past the flop, one seat cannot start, return requires confirmation',async t=>{
+  const {room,peers:[a,b],send,vote}=await friends(t,2);
+  const positions=()=>[a.last.dealer,a.last.smallBlind,a.last.bigBlind];
+  assert.deepEqual(positions(),[0,0,1]);
+  send(a,'action',{move:'call'});send(b,'action',{move:'call'});
+  assert.equal(a.last.board.length,3);
+  assert.deepEqual(positions(),[0,0,1]);
+  send(b,'action',{move:'fold'});
+  vote(b,'away');vote(a);
+  assert.equal(a.last.lineup.count,1);assert.equal(a.last.stage,'result');
+  assert.throws(()=>vote(b));
+  room.tick();assert.equal(a.last.hand,1);
+  vote(b,'away',false);
+  assert.equal(a.last.lineup.ready,1);
+  vote(b);
+  assert.equal(a.last.hand,2);
+  assert.deepEqual(positions(),[1,1,0]);
+});
+test('friends: a break never buys a call, preserves the seat and skips cards, blinds and stats',async t=>{
+  const {room,peers:[a,b,c],send,vote}=await friends(t);
+  const g=room.r.game;
+  const {version}=a.last,due=room.r.due;
+  vote(b,'away');
+  assert.equal(room.r.due,due);assert.equal(a.last.version,version);
+  send(a,'action',{move:'call',version});
+  assert.equal(g.turn,1);assert.equal(b.last.actions,null);
+  room.tick();assert.equal(g.players[1].last,'弃牌');
+  assert.equal(g.players[1].stack,9950);
+  assert.equal(g.players[1].life.timeouts,0);
+  send(c,'action',{move:'fold'});
+  const {stack,life:{played}}=g.players[1];
+  vote(a);vote(c);
+  assert.equal(a.last.hand,2);assert.equal(g.dealer,2);
+  assert.equal(g.smallBlind,2);assert.equal(g.bigBlind,0);
+  assert.deepEqual(b.last.players[1].cards,[]);
+  assert.equal(g.players[1].stack,stack);assert.equal(g.players[1].total,0);
+  vote(b,'away',false);
+  assert.deepEqual(b.last.players[1].cards,[]);
+  send(c,'action',{move:'fold'});
+  assert.equal(g.players[1].life.played,played);
+  assert.equal(g.players[1].stack,stack);
+  vote(a);vote(c);assert.equal(a.last.stage,'result');
+  vote(b);assert.equal(b.last.players[1].cards.length,2);
+});
+test('friends: reconnect restores break, skips offline seats, and never deals just to bots without a click',async t=>{
+  const {room,peers:[a,b,c],client,send,vote}=await friends(t,3,2);
+  const g=room.r.game;
+  while(g.stage==='betting')act(g,g.turn,'fold');
+  room.publish();
+  vote(a,'away');
+  const resumed=client();send(resumed,'resume',{token:a.msg[0].token});
+  assert.ok(resumed.last.players[0].away);
+  room.peers.delete(c);room.publish();
+  vote(b,'away');room.tick();
+  assert.equal(g.hand,1);
+  assert.equal(b.last.lineup.required,0);
+  assert.throws(()=>vote(b,'watchNext'));
+  vote(b,'away',false);vote(b);
+  assert.equal(g.hand,2);
+  assert.equal(g.players[0].cards.length,0);
+  assert.equal(g.players[2].cards.length,0);
+  assert.equal(g.players[3].cards.length,2);
+  assert.equal(g.players[4].cards.length,2);
+});
+test('friends: last human eliminated can opt in to watching the remaining bots',async t=>{
+  const {room,peers:[a],vote}=await friends(t,1,2);
+  const g=room.r.game;
+  while(g.stage==='betting')act(g,g.turn,'fold');
+  g.players[0].stack=0;room.publish();
+  assert.equal(a.last.lineup.spectate,true);
+  assert.throws(()=>vote(a));
+  vote(a,'watchNext');
+  assert.equal(g.hand,2);assert.deepEqual(g.players[0].cards,[]);
 });

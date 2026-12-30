@@ -20,27 +20,6 @@ const groups=[
 ].map(x=>x.split(' '));
 export const grade=name=>Math.max(0,groups.findIndex(g=>g.includes(name)));
 
-const icons={
-  watch:'<path d="M13 1H28L26 35H12Z" fill="#7e4e25"/><circle cx="20" cy="18" r="13" fill="#f3cf73"/><circle cx="20" cy="18" r="10" fill="#15252a"/><path d="M20 10V18L27 21" stroke="#ffe3a0" stroke-width="2"/>',
-  gold:'<path fill="#b46c1e" d="M0 30L5 16L30 9L39 26L10 35Z"/><path fill="#ffe680" d="M6 16L29 9L35 14L11 22Z"/><path fill="#fff4ae" d="M8 22L35 14L39 26L10 35Z"/>',
-  ring:'<circle cx="20" cy="23" r="10" fill="none" stroke="#fad275" stroke-width="5"/><path fill="#bee4ff" d="M9 9L15 3H25L31 9L20 21Z"/><path stroke="#fff" d="M10 9H30M15 3L20 20L25 3"/>',
-  key:'<path fill="#dfad5b" d="M0 32L18 12L24 18L16 26L10 26L8 33Z"/><rect x="16" y="1" width="22" height="19" rx="6" fill="#1e2029" stroke="#dad3bc" stroke-width="2"/><path d="M22 7H32L27 16Z" fill="#de9225"/>',
-  pen:'<path stroke-width="6" stroke="#12141e" d="M7 31L34 5"/><path fill="#ffca64" d="M2 36L6 25L13 30ZM24 9L30 15L33 12L27 6Z"/>',
-  wallet:'<rect x="2" y="5" width="36" height="27" rx="5" fill="#562c1d" stroke="#d3a068"/><path stroke="#e9a166" stroke-dasharray="2 2" fill="none" d="M5 8H35V29H5Z"/><rect fill="#8c4b29" x="22" y="14" width="17" height="9"/><circle cx="27" cy="18" r="2" fill="#ecd190"/>',
-  purse:'<path d="M11 9Q-6 32 13 34Q40 37 31 15L26 8Z" fill="#a2693a"/><path d="M10 11L28 9M18 10L23 4M20 10L16 4" stroke="#cbad79" stroke-width="4"/>',
-  box:'<rect fill="#211b16" x="1" y="7" width="38" height="25" rx="3" stroke="#f2ce77"/><path stroke="#f1b438" stroke-width="4" d="M7 13H32M7 26H32"/><path stroke="#bd3032" stroke-width="4" d="M7 20H32"/>'
-};
-const items={watch:'腕表',gold:'金条',key:'跑车钥匙',wallet:'皮夹',purse:'零钱包',box:'筹码箱',pen:'钢笔',ring:'钻戒'};
-export function assets(p,large=false){
-  const v=p.stack,used=p.pledged||[];
-  if(!p.cards.length&&!v&&!p.returning&&p.last!=='出局'&&!large)return '';
-  const list=v>=50000?['watch','gold','ring','box']:v>=30000?['key','watch']:v>=20000?['wallet','pen']:v>=10000?['wallet','watch']:v>=5000?['wallet']:v>=1000?['purse']:['wallet'];
-  if(!used.includes('car')&&v>=50000)list.push('key');
-  const shown=list.filter(k=>!(k==='key'&&used.includes('car')||k==='wallet'&&used.includes('rag')));
-  if(!shown.length)shown.push('purse');
-  return '<span class="estate '+(large?'macro':'')+' '+(v<1000?'broke':'')+'">'+shown.map(k=>'<svg role="img" aria-label="'+items[k]+'" viewBox="0 0 40 38" stroke="#231510" stroke-width="1">'+icons[k]+'</svg>').join('')+
-    (!v&&p.title==='破产'?'<i>'+propArt('fly')+'</i>':v<1000?'<i>●</i>':'')+'</span>';
-}
 export function wheel(){
   return gestures.map((g,i)=>'<button data-gesture="'+i+'"><span>'+emote(i)+'</span>'+g+'</button>').join('');
 }

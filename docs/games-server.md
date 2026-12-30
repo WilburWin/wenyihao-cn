@@ -2,9 +2,9 @@
 
 生产环境使用 [ECS 子域名方案](ecs-subdomains.md)，以下保留本地部署和切换说明。
 
-`server/game-server.mjs` 在普通 Node.js 服务器上运行围棋、麻将和台球的 WebSocket 房间。与 Cloudflare 复用 `worker/game-room.js`，消息协议、身份验证、麻将私密消息和房主接管保持一致。Cloudflare 的 `GameRoom` 导出、绑定和迁移记录保留。
+`server/game-server.mjs` 在普通 Node.js 服务器上运行围棋、麻将、台球和德州扑克的 WebSocket 房间。前三款与 Cloudflare 复用 `worker/game-room.js`，消息协议、身份验证、麻将私密消息和房主接管保持一致。Cloudflare 的 `GameRoom` 导出、绑定和迁移记录保留。
 
-该服务只负责联机，不包含网站、音乐接口或留言板。网页使用 `exclusiveEndpoint` 指定唯一房间后端。
+该服务只负责联机，不包含网站、音乐接口或留言板。前三款使用 `exclusiveEndpoint` 指定唯一房间后端。德州按房号选线，使用单独的服务端判定逻辑。
 
 ## 本地验证
 
@@ -32,7 +32,7 @@ node --test test/game-server.test.js test/rooms.test.js
 先安装受支持的 Node.js 24，再将以下文件打包上传服务器：
 
 ```sh
-tar -czf game-release.tar.gz package.json package-lock.json server worker/game-room.js test/game-server.test.js
+tar -czf game-release.tar.gz package.json package-lock.json server worker/game-room.js worker/poker-room.js worker/poker-engine.js worker/poker-life.js public/games/poker/rules.js public/games/poker/evaluate.js test/game-server.test.js
 ```
 
 解包安装脚本并以 root 运行；脚本安装生产依赖、执行真实 WebSocket 集成测试、建立专用低权限用户和 systemd 服务，然后检查健康状态。每次使用新的版本目录，旧版本保留。健康检查失败会恢复上一版本。安装器不会修改防火墙、SSH 或 DNS。
@@ -48,6 +48,12 @@ curl http://127.0.0.1:8788/healthz
 路径：程序 `/opt/website-games/current`，版本 `/opt/website-games/releases/`，数据 `/var/lib/website-games`，环境 `/etc/website-games.env`。备份数据时先 `systemctl stop website-games`，复制数据目录后重新启动。文件保存房间令牌和游戏状态，按私密数据处理。更新服务会断开连接；状态持久化可支持重连，不能保证重启后正在进行的对局完全无感恢复。
 
 关闭服务：`systemctl disable --now website-games`。回退时将 `current` 符号链接指向保留的上一版本，再重启服务；不要删除房间数据。
+
+## 德州专线
+
+按上方命令打包，部署新版服务，再将 server/website-subdomains.caddy 中 game.wenyihao.cn 的路由规则同步到线上，验证配置后重载 Caddy。只允许主站 Origin。最后发布前端与 Worker。
+
+德州复用 PokerRoom 而非房主转发。0 开头的六位房号固定走 /realtime/poker/0xxxxx（成都 ECS），原有非零开头房号固定走 /api/poker/xxxxxx（Cloudflare）。仅新建房间在 ECS 握手失败、尚未发送创建请求时可以另取非零房号。加入、恢复和复制链接不换线。开发站默认走本地 Worker；启动 8788 服务并允许开发站 Origin 后，用 /games/poker/?ecs 创建本地独立房。延迟为当前 WebSocket 的应用层往返时间。德州房间断开一小时后失效，独立服务每十分钟清理过期文件。
 
 ## 上线前的连接切换
 

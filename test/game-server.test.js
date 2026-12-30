@@ -87,6 +87,47 @@ test('rejects untrusted origins, invalid routes and excess connections before up
   }
   await rejected('/realtime/go/123','https://untrusted.example',403);
   await rejected('/realtime/go/../secret',origin,404);
+  await rejected('/realtime/poker/123456',origin,404);
+  await rejected('/realtime/poker/012345','https://untrusted.example',403);
   await client(f.app);
   await rejected('/realtime/go/124',origin,503);
+});
+
+test('ECS poker: private two-seat game, heartbeat, action and authenticated resume after restart',async t=>{
+  const f=await fixture(t);
+  const connect=async()=>{
+    const {ws}=await client(f.app,'poker','012345');
+    const inbox=[],waiting=[];
+    ws.on('message',raw=>{
+      const data=JSON.parse(raw);
+      if(waiting.length)waiting.shift()(data);else inbox.push(data);
+    });
+    return {send:(type,body={})=>ws.send(JSON.stringify({type,...body})),
+      next:()=>inbox.length?inbox.shift():new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error('Missing poker frame')),3000);
+        waiting.push(data=>{clearTimeout(timer);resolve(data);});
+      })};
+  };
+  const a=await connect(),b=await connect();
+  a.send('create',{name:'甲'});
+  const {token}=await a.next();await a.next();
+  b.send('join',{name:'乙'});await b.next();await b.next();
+  const {version}=await a.next();
+  a.send('ping');assert.deepEqual(await a.next(),{pong:true});
+  a.send('start',{version,bots:0});
+  const h=await a.next(),g=await b.next();
+  assert.equal(h.seat,0);assert.equal(g.seat,1);
+  assert.deepEqual(h.players[1].cards,[null,null]);
+  assert.deepEqual(g.players[0].cards,[null,null]);
+  assert.ok(h.players[0].cards.every(Number.isInteger));
+  a.send('action',{version:h.version,move:'call'});
+  const turn=await a.next();assert.equal(turn.turn,1);
+  await f.restart();
+  const restored=await connect();
+  restored.send('resume',{token:'invalid'});assert.ok((await restored.next()).error);
+  restored.send('resume',{token});assert.equal((await restored.next()).token,token);
+  const state=await restored.next();
+  assert.equal(state.match,h.match);assert.equal(state.turn,1);
+  assert.deepEqual(state.players[0].cards,h.players[0].cards);
+  assert.deepEqual(state.players[1].cards,[null,null]);
 });

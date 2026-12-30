@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="./table.css">
   <link rel="stylesheet" href="./vegas.css">
   <link rel="stylesheet" href="./cinema.css">
+  <link rel="stylesheet" href="./pocket.css">
   <script type="module" src="./game.js"></script>
 </head>
 <body>
@@ -25,6 +26,8 @@
     <a class="icon" id="exit" aria-label="返回游戏厅" href="/games/"><svg><use href="#back"/></svg></a>
     <div class="brand"><svg><use href="#logo"/></svg>激情拉斯维加斯</div>
     <button id="room" hidden title="复制邀请链接"></button>
+    <span id="latency" hidden title="当前牌桌服务器往返延迟"></span>
+    <button id="lender" hidden>黑心放贷</button>
     <button id="special" hidden></button>
     <button id="honors" aria-label="本场荣誉榜" hidden><svg viewBox="0 0 24 24"><path d="M6 3h12v4q0 8-6 8T6 7zM6 5H2q0 7 5 7m11-7h4q0 7-5 7m-5 3v6m-5 0h10"/></svg><span>本场荣誉榜</span></button>
     <div class="tools">
@@ -60,7 +63,10 @@
   </main>
   <footer id="intro">仅供娱乐 · 虚拟筹码仅限本场，不可购买或兑换</footer>
   <footer id="dock" hidden>
-    <div id="notice" role="status"></div>
+    <div id="statusRail">
+      <div id="notice" role="status"></div>
+      <button id="breakBtn" hidden>暂离</button>
+    </div>
     <div id="controls"></div>
   </footer>
   <div id="curtain" aria-hidden="true"></div>

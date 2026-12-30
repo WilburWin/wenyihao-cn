@@ -1,6 +1,6 @@
-import {table,addPlayer,deal,act,street,botMove,view,log,titleOf,BUY_IN,pawn,gift,expireOffers} from './poker-engine.js';
+import {table,addPlayer,deal,nextSeat,act,street,botMove,view,log,titleOf,BUY_IN,pawn,repay,gift,expireOffers} from './poker-engine.js';
 import {career,archive,social,share,relationships} from './poker-life.js';
-import {CAPACITY,pawnSeconds,gestures,reactions} from '../public/games/poker/rules.js';
+import {CAPACITY,gestures,reactions} from '../public/games/poker/rules.js';
 
 const HOUR=3600000;
 const names=['青松','晚风','阿洛','南星','小满','明月','星河','山岚','白露'];
@@ -25,7 +25,9 @@ export class PokerRoom {
   }
   attach(ws){
     const onClose=()=>{
+      const p=this.peers.get(ws);
       if(!this.peers.delete(ws))return;
+      p.ready=false;
       this.publish();
     };
     ws.addEventListener('close',onClose);
@@ -86,7 +88,7 @@ export class PokerRoom {
         pawn(t,i,'pass');
         if(t.stage!=='rebuy')r.due=0;
       }
-      p.left=true;
+      p.left=true;p.away=false;p.ready=false;
       if(t.stage==='waiting'){
         const owner=t.players[r.owner];
         t.players.splice(i,1);r.owner=t.players.indexOf(owner);
@@ -145,11 +147,53 @@ export class PokerRoom {
       for(const peer of this.peers.keys())this.send(peer,{reaction:{from:i,target,kind}});
       return;
     }
+    if(m.type==='ready'||m.type==='away'||m.type==='watchNext'){
+      // Bind to this seat and hand, not the room version: simultaneous taps must all count.
+      if(r.practice||!r.match||m.match!==r.match||m.hand!==t.hand||m.choice!==(p.choice||0))
+        throw Error('座位已更新，请重新确认');
+      if(m.type==='watchNext'){
+        if(t.stage!=='result'||!this.lineup().spectate)throw Error('目前不能推进观战');
+        this.dealNext();
+      }else{
+        if(typeof m.value!=='boolean'||!nextSeat(p)||!['betting','runout','rebuy','result'].includes(t.stage))
+          throw Error('当前不能改变座位状态');
+        if(m.type==='ready'){
+          if(t.stage!=='result'||p.away)throw Error('请先回桌并等待本手结算');
+          p.ready=m.value;
+        }else{
+          if(!!p.away===m.value)throw Error('座位状态未变化');
+          p.away=m.value;p.ready=false;
+          // A player returning during the short auto-action delay gets a full turn.
+          if(!p.away&&t.turn===i)r.due=0;
+          log(t,p.name+(p.away?' 暂离，保留座位':' 回到牌桌'),'deal');
+        }
+        p.choice=(p.choice||0)+1;
+        if(t.stage==='betting'&&t.turn===i&&p.away){
+          act(t,i,p.in>=t.bet?'call':'fold');
+          r.due=0;
+        }else if(t.stage==='betting'||t.stage==='runout'){
+          // No change to bets or the current player's clock.
+          this.publish(true);return;
+        }
+      }
+      this.publish();
+      return;
+    }
+    if(m.type==='repay'){
+      if(!r.match||r.match!==m.match||t.hand!==m.hand||m.version!==r.version||
+        (r.due&&now>=r.due))throw Error('牌桌已更新，请重新确认还款');
+      repay(t,i,m.id);
+      if(t.stage==='betting'||t.stage==='runout'){
+        // A private instruction must not invalidate someone else's action.
+        this.save();
+        this.send(ws,{repayment:p.repay||null});
+      }else this.publish();
+      return;
+    }
     // Several busted seats may answer the same offer concurrently. Bind to the hand
     // and the individual unconsumed offer, not to another player's room update.
     if(m.type==='pawn'){
-      if(m.hand!==t.hand||!Number.isInteger(m.version)||m.version<r.offerFrom||m.version>r.version||
-        (r.due&&now>=r.due))throw Error('本手借款已失效');
+      if(m.hand!==t.hand||!Number.isInteger(m.version)||m.version<r.offerFrom||m.version>r.version)throw Error('本手借款已失效');
       pawn(t,i,m.id);
       if(t.stage!=='rebuy')r.due=0;
       this.publish();return;
@@ -160,6 +204,7 @@ export class PokerRoom {
     }else if(m.type==='next'&&r.practice&&t.stage==='result'&&i===r.owner){
       deal(t);
     }else if(m.type==='action'){
+      if(p.away)throw Error('请先回桌');
       act(t,i,m.move,m.amount);
     }else if(m.type==='again'&&i===r.owner&&(t.stage==='finished'||(r.practice&&t.stage==='result'&&!p.stack&&!p.returning))){
       r.game=table();
@@ -194,24 +239,56 @@ export class PokerRoom {
     log(t,'全桌获授「'+titleOf(BUY_IN)+'」 · 每人 10,000 筹码','honor');
     deal(t);
   }
-  publish(){
+  lineup(){
+    const seats=this.r.game.players.filter(nextSeat);
+    const humans=seats.filter(p=>!p.bot&&!p.left);
+    const present=humans.filter(p=>!p.away&&this.online(p));
+    const count=seats.length-humans.length+present.length;
+    return {count,required:present.length,ready:present.filter(p=>p.ready).length,spectate:!humans.length};
+  }
+  dealNext(){
+    const t=this.r.game;
+    for(const [i,p] of t.players.entries())if(p.left&&nextSeat(p)){
+      log(t,p.name+' 的席位由电脑接替','deal');
+      p.bot=true;p.name='电脑·代打'+(i+1);
+      delete p.left;delete p.token;p.badges=[];delete p.featured;p.streak=0;
+    }
+    deal(t,p=>p.bot||this.online(p));
+    this.r.due=0;
+  }
+  publish(presenceOnly=false){
     clearTimeout(this.timer);
     const r=this.r,t=r.game,now=Date.now();
     const i=this.peers.size?t.players.findIndex(p=>this.online(p)):-1;
     if(!this.online(t.players[r.owner]))r.owner=i;
+    let lineup;
+    if(t.stage==='result'&&!r.practice){
+      lineup=this.lineup();
+      if(lineup.count>=2&&lineup.required>0&&lineup.ready===lineup.required){
+        this.dealNext();
+        lineup=undefined;
+      }
+    }
     const active=t.players[t.turn];
     let ms=0;
     if(t.stage==='runout')ms=1050;
-    if(t.stage==='rebuy'&&!r.practice)ms=pawnSeconds*1000;
-    if(t.stage==='result'&&!r.practice)ms=Math.max(8500,t.awards.length*3200);
-    if(t.stage==='betting')ms=active.bot?(t.players.length>6?690:1100)+Math.floor(Math.random()*600):active.left?500:r.practice?0:35000;
+    // No deadline for a connected borrower. Give disconnected seats a minute to resume.
+    if(t.stage==='rebuy'){
+      let wake=Infinity;
+      for(const p of t.players){
+        if(!p.offer||this.online(p)||!this.peers.size)delete p.absentUntil;
+        else wake=Math.min(wake,p.absentUntil??=now+60000);
+      }
+      if(wake<Infinity)this.timer=setTimeout(()=>this.tick(),Math.max(0,wake-now));
+    }
+    if(t.stage==='betting')ms=active.bot?(t.players.length>6?690:1100)+Math.floor(Math.random()*600):(active.left||active.away)?500:r.practice?0:35000;
     if(!this.peers.size||!ms)r.due=0;
     else{
       if(!r.due||active?.left&&r.due>now+ms)r.due=now+ms;
       this.timer=setTimeout(()=>this.tick(),Math.max(0,r.due-now));
     }
     r.updated=now;
-    r.version++;
+    if(!presenceOnly)r.version++;
     if(t.stage==='rebuy')r.offerFrom??=r.version;
     else delete r.offerFrom;
     this.save();
@@ -219,28 +296,20 @@ export class PokerRoom {
     for(const [ws,p] of this.peers){
       const s=view(t,t.players.indexOf(p));
       s.players.forEach((q,k)=>{q.online=q.bot||this.online(t.players[k]);});
-      this.send(ws,{...s,match:r.match,version:r.version,owner:r.owner,practice:r.practice,
+      this.send(ws,{...s,lineup,match:r.match,version:r.version,owner:r.owner,practice:r.practice,
         time:r.due?Math.max(0,r.due-now):0});
     }
   }
   tick(){
     const r=this.r,t=r.game;
     if(!this.peers.size)return;
-    if(t.stage==='rebuy')expireOffers(t);
-    else if(t.stage==='result'){
-      // Only an explicit departure vacates a seat; network interruptions can still resume.
-      for(const [i,p] of t.players.entries())if(p.left&&(p.stack||p.returning)){
-        log(t,p.name+' 的席位由电脑接替','deal');
-        p.bot=true;p.name='电脑·代打'+(i+1);
-        delete p.left;delete p.token;p.badges=[];delete p.featured;p.streak=0;
-      }
-      deal(t);
-    }
+    if(t.stage==='result')return;
+    if(t.stage==='rebuy')expireOffers(t,p=>!this.online(p)&&p.absentUntil<=Date.now());
     else if(t.stage==='runout')street(t);
     else if(t.stage==='betting'){
       const seat=t.turn,p=t.players[seat];
       if(p.bot)act(t,seat,...botMove(t));
-      else act(t,seat,p.in>=t.bet?'call':'fold',undefined,!p.left);
+      else act(t,seat,p.in>=t.bet?'call':'fold',undefined,!p.left&&!p.away);
     }
     r.due=0;this.publish();
   }

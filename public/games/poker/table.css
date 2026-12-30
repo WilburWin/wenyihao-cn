@@ -140,7 +140,28 @@ body.playing .table{
 .seat.current .tag,.seat.winner .tag{border-color:#ffde8f;box-shadow:0 0 0 2px #ffca57,0 0 16px #ffce6599,inset 0 0 12px #ffeb7955}
 .seat.winner .rank{background:var(--brass);color:#17150d;font-weight:700}
 .seat.fold{filter:saturate(.5);opacity:.66}
-.dealer{position:absolute;right:-.65em;top:-.48em;height:1.55em;width:1.55em;display:grid;place-items:center;background:linear-gradient(#fffefa,#dbd5c7);border-radius:50%;font:bold .86em Georgia;color:#111;border:1px solid #937752;box-shadow:0 2px 2px #0007}
+.tag .position{
+  position:absolute;top:-.8em;right:-.35em;min-width:3em;padding:.23em .55em;
+  border:1px solid #f7d797;border-radius:1em;font:700 clamp(10px,.78em,14px)/1.15 system-ui;
+  color:#3d270c;background:linear-gradient(#fff0bd,#d6a35d);white-space:nowrap;
+  box-shadow:0 2px 4px #0008,inset 0 1px #fff9;text-align:center
+}
+.tag .smallBlind{color:#123534;background:linear-gradient(#d4fff6,#88c6bb);border-color:#cbf6e9}
+.tag .bigBlind{color:#531c15;background:linear-gradient(#ffdfc0,#ec9981);border-color:#ffd2ad}
+#seats .seat.away{opacity:.68;filter:saturate(.55)}
+#seats .seat .seatStatus{font-weight:600;color:#ffe6af}
+#seats .seat.prepared{opacity:1;filter:none}
+#seats .seat.prepared .seatStatus{color:#9dffcc}
+#seats .seat.prepared .tag{border-color:#89e8bb;box-shadow:0 0 10px #66ffba33}
+#statusRail{position:relative;display:flex;align-items:center;justify-content:center;gap:12px;min-width:0}
+#statusRail #notice{min-width:0}
+#breakBtn{min-height:32px;padding:0 15px;font-size:13px;white-space:nowrap;flex:none;border-radius:18px}
+#breakBtn:not(.primary){color:#efd8b3;background:#342821;border-color:#ac8c5e99}
+@media(min-width:1025px) and (min-height:631px){
+  #statusRail{max-width:660px;margin:auto}
+  #statusRail:has(#breakBtn:not([hidden])){padding-inline:72px}
+  #breakBtn{position:absolute;right:0}
+}
 .hole{position:absolute;bottom:96%;left:50%;transform:translateX(-50%);display:flex;justify-content:center;z-index:-1}
 .hole .card{margin:0 calc(-.09 * var(--cw));rotate:-9deg}
 .hole .card+.card{rotate:8deg}

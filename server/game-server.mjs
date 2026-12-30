@@ -1,8 +1,9 @@
 import http from 'node:http';
-import {mkdir,readFile,writeFile,rename} from 'node:fs/promises';
+import {mkdir,readFile,writeFile,rename,readdir,stat,unlink} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {WebSocketServer} from 'ws';
+import {PokerRoom} from '../worker/poker-room.js';
 import {GameRoom} from '../worker/game-room.js';
 
 // One process owns every room. Do not run multiple independent replicas.
@@ -25,19 +26,27 @@ export async function createGameServer({
     if(rooms.size>=maxRooms){
       // Only evict idle rooms once their writes have completed.
       for(const [name,entry] of rooms){
-        if(entry.room&&!entry.room.sockets.size&&!entry.pending){rooms.delete(name);break;}
+        if(entry.room&&!entry.connections&&!entry.pending){rooms.delete(name);break;}
       }
       if(rooms.size>=maxRooms)throw Error('Room capacity reached');
     }
-    const entry={room:null,pending:0,ready:null};
+    const entry={room:null,pending:0,connections:0,ready:null};
     const file=join(dataDir,`${key}.json`);
-    let queue=Promise.resolve(),initialization;
+    let queue=Promise.resolve(),initialization,stored;
     const ctx={
       blockConcurrencyWhile(fn){initialization=fn();},
       waitUntil:track,
       storage:{
-        async get(){try{return JSON.parse(await readFile(file,'utf8'));}catch(error){if(error.code==='ENOENT')return null;throw error;}},
-        put(_key,value){
+        async get(field){
+          // Poker stores the game and private replays together in one atomic file.
+          if(stored===undefined){
+            try{stored=JSON.parse(await readFile(file,'utf8'));}
+            catch(error){if(error.code!=='ENOENT')throw error;stored=null;}
+          }
+          return game==='poker'?stored?.[field]:stored;
+        },
+        put(field,value){
+          if(game==='poker')value=field;
           const snapshot=JSON.stringify(value);entry.pending++;
           const job=queue.then(async()=>{await writeFile(`${file}.tmp`,snapshot,{mode:0o600});await rename(`${file}.tmp`,file);});
           queue=job.catch(()=>{});
@@ -47,8 +56,9 @@ export async function createGameServer({
     };
     rooms.set(key,entry);
     entry.ready=(async()=>{
-      const room=new GameRoom(ctx);await initialization;
-      room.game=game;entry.room=room;return room;
+      const room=game==='poker'?new PokerRoom(ctx):new GameRoom(ctx);
+      await initialization;stored=undefined;
+      room.game=game;entry.room=room;return entry;
     })().catch(error=>{rooms.delete(key);throw error;});
     return entry.ready;
   }
@@ -64,23 +74,43 @@ export async function createGameServer({
   server.on('upgrade',async(req,socket,head)=>{
     socket.on('error',()=>{});
     let pathname;try{pathname=new URL(req.url,'http://localhost').pathname;}catch{reject(socket,'400 Bad Request');return;}
-    const match=/^\/realtime\/(go|mahjong|billiards)\/([1-9]\d{2})$/.exec(pathname);
+    const match=/^\/realtime\/(poker)\/(0\d{5})$/.exec(pathname)||/^\/realtime\/(go|mahjong|billiards)\/([1-9]\d{2})$/.exec(pathname);
     if(!match){reject(socket,'404 Not Found');return;}
     if(!allowedOrigins.has(req.headers.origin)){reject(socket,'403 Forbidden');return;}
     if(closing||wss.clients.size+upgrades>=maxConnections){reject(socket,'503 Service Unavailable');return;}
     upgrades++;
     const timeout=setTimeout(()=>socket.destroy(),5000);
     try{
-      const room=await loadRoom(match[1],match[2]);
+      const entry=await loadRoom(match[1],match[2]);
       if(socket.destroyed)return;
       if(closing){reject(socket,'503 Service Unavailable');return;}
       wss.handleUpgrade(req,socket,head,ws=>{
         ws.alive=true;ws.on('pong',()=>{ws.alive=true;});
-        room.attachSocket(ws);
+        entry.connections++;
+        ws.once('close',()=>{entry.connections--;});
+        if(match[1]==='poker')entry.room.attach(ws);
+        else entry.room.attachSocket(ws);
       });
     }catch(error){logger.error('Room initialization failed:',error);reject(socket,'503 Service Unavailable');}
     finally{clearTimeout(timeout);upgrades--;}
   });
+  // Match the Worker's one-hour idle expiry even for rooms evicted from memory.
+  // Recheck the live entry after stat, before dispatching the unlink.
+  async function purgePoker(){
+    const cutoff=Date.now()-3600000;
+    for(const name of await readdir(dataDir)){
+      if(!/^poker-0\d{5}\.json$/.test(name))continue;
+      const file=join(dataDir,name),key=name.slice(0,-5);
+      const info=await stat(file);
+      if(info.mtimeMs>=cutoff)continue;
+      const entry=rooms.get(key);
+      if(entry&&(!entry.room||entry.pending||entry.connections||entry.room.r?.updated>=cutoff))continue;
+      rooms.delete(key);
+      await unlink(file);
+    }
+  }
+  const cleanup=setInterval(()=>track(purgePoker()),600000);
+  cleanup.unref();
   const heartbeat=setInterval(()=>{
     for(const ws of wss.clients){if(!ws.alive){ws.terminate();continue;}ws.alive=false;ws.ping();}
   },30000);
@@ -89,7 +119,7 @@ export async function createGameServer({
   return {
     server,rooms,
     async close(){
-      closing=true;clearInterval(heartbeat);
+      closing=true;clearInterval(heartbeat);clearInterval(cleanup);
       const closed=new Promise(resolve=>server.close(resolve));
       for(const ws of wss.clients)ws.terminate();
       await new Promise(resolve=>wss.close(resolve));

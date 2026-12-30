@@ -1,5 +1,7 @@
+import {phone,pocket,cover} from './pocket.js';
+import {route,monitor} from './link.js';
 import {bindBook} from './book.js';
-import {theatre,grade,grades,wheel,assets,gesture} from './stage.js';
+import {theatre,grade,grades,wheel,gesture} from './stage.js';
 import {payouts} from './timing.js';
 import {script} from './dialogue.js';
 import {play as sfx,mixer,haptic,scene,stopSpeech} from './foley.js';
@@ -12,6 +14,12 @@ import {chip,card,pile,bank,materials} from './art.js';
 const $=id=>document.getElementById(id);
 const fmt=n=>n.toLocaleString('en-US');
 const esc=text=>String(text).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const npcSpace=matchMedia('(max-aspect-ratio:6/5) and (min-height:700px)');
+function placeHostess(){
+  const parent=phone.matches&&npcSpace.matches&&!state?.awards.length?$('play'):document.body;
+  if($('hostess').parentElement!==parent)parent.append($('hostess'));
+}
+npcSpace.addEventListener('change',placeHostess);
 const panel=$('panel'),portrait=matchMedia('(max-aspect-ratio:6/5)');
 let state,room='',socket,retry,toastTimer,token='',ends=0,busy=false,chosenBots=0;
 const saved=key=>sessionStorage.getItem('poker-'+key);
@@ -41,6 +49,7 @@ function toast(text){
   toastTimer=setTimeout(()=>$('toast').hidden=true,3000);
 }
 function dialog(title,html,kind=''){
+  cover(true);
   stopSpeech(panel);
   if(panel.dataset.kind!==kind)panel.scrollTop=0;
   if(panel.dataset.kind==='demo'&&kind!=='demo')scene(state);
@@ -148,8 +157,7 @@ function badgeClick(e){
   else if(target.closest('#seats'))medals(seat);
 }
 function selfMenu(){
-  const me=state.players[state.seat];
-  dialog('我的座位',assets(me,true)+'<div class="wheel">'+wheel()+'</div>'+button('mine','查看人生履历')+button('myRanks','称号与荣誉榜','primary'),'self');
+  dialog('我的座位','<div class="wheel">'+wheel()+'</div>'+button('mine','查看人生履历')+button('myRanks','称号与荣誉榜','primary'),'self');
   $('mine').onclick=()=>book.open('人生');$('myRanks').onclick=()=>medals(state.seat);
   for(const el of panel.querySelectorAll('[data-gesture]'))el.onclick=()=>{
     panel.close();express({type:'gesture',label:gestures[+el.dataset.gesture],hand:state.hand});
@@ -162,7 +170,7 @@ function interactions(i){
   const d=state.links?.[i];
   const duel=d?'<h3>恩怨录 · '+(d.tags.join(' / ')||'初交锋')+'</h3><p>交锋 '+d.games+' 次 · 你胜 '+d.wins+' 次 · '+(d.games?Math.round(d.wins/d.games*100)+'%':'—')+
     '<br>净'+(d.net<0?'输 ':'赢 ')+fmt(Math.abs(d.net))+' 枚 · 被丢 '+(d.received||0)+' 次'+(d.streak<0?' · 连败 '+(-d.streak)+' 次':'')+'</p>':'<p>尚未交锋</p>';
-  dialog(p.name+' · '+fmt(p.stack),assets(p,true)+'<div class="interactions">'+Object.entries(reactions).map(([kind,[label]])=>
+  dialog(p.name+' · '+fmt(p.stack),'<div class="interactions">'+Object.entries(reactions).map(([kind,[label]])=>
     button('react-'+kind,'<span>'+propArt(kind)+'</span>'+label,'',
       !p.online||kind==='gift'&&!canGive||kind==='hurry'&&state.turn!==i)).join('')+
     '</div><p>'+reason+'</p>'+duel+button('viewPlayer','查看对方荣誉','primary'),'social');
@@ -202,7 +210,7 @@ function entry(create,code=''){
   dialog(create?'创建好友房':'加入好友房','<form id="enter">'+
     '<label>牌桌昵称<input id="nickname" required maxlength="8" autocomplete="off" placeholder="输入昵称" value="'+esc(localStorage.getItem('poker-name')||'')+'"></label>'+
     (create?'<p>最多 10 人，可用电脑补位。创建后复制链接邀请好友，每人起始 10,000 筹码。</p>':
-      '<label>六位房间号<input id="number" inputmode="numeric" pattern="[1-9][0-9]{5}" placeholder="输入房间号" maxlength="6" required value="'+code+'"></label>')+
+      '<label>六位房间号<input id="number" inputmode="numeric" pattern="[0-9]{6}" placeholder="输入房间号" maxlength="6" required value="'+code+'"></label>')+
     button('enterBtn',create?'创建房间':'加入房间','primary')+'</form>');
   $('enter').onsubmit=e=>{
     e.preventDefault();
@@ -223,7 +231,7 @@ function reset(){
   sessionStorage.removeItem('poker-seat');window.history.replaceState(null,'',location.pathname);
   document.body.classList.remove('playing');panel.close();
   document.querySelector('.table').classList.remove('full','triple');
-  for(const id of ['play','room','dock','honors','historyBtn','special'])$(id).hidden=true;
+  for(const id of ['play','room','dock','honors','historyBtn','special','lender','latency'])$(id).hidden=true;
   $('lobby').hidden=$('intro').hidden=false;
   $('seats').replaceChildren();$('center').replaceChildren();
 }
@@ -237,17 +245,31 @@ $('exit').onclick=e=>{
     reset();
   };
 };
-function connect(request,code){
+function connect(request,code,fallback=false){
   if(socket)return;
-  room=code||String(100000+Math.floor(Math.random()*900000));
+  const link=route(location,code,fallback);
+  room=link.room;
   toast(token?'正在重连…':'正在入座…');
-  const ws=socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/api/poker/'+room);
-  const timeout=setTimeout(()=>{if(socket===ws&&ws.readyState!==1)ws.close();},10000);
-  ws.onopen=()=>ws.send(JSON.stringify(request));
+  const ws=socket=new WebSocket(link.url);
+  const canFallback=link.ecs&&request.type==='create';
+  let pong,opened=false;
+  const timeout=setTimeout(()=>{if(socket===ws&&!opened)ws.close();},canFallback?3200:10000);
+  ws.onopen=()=>{
+    if(socket!==ws)return;
+    opened=true;
+    ws.send(JSON.stringify(request));
+    pong=monitor(ws,link.label,$('latency'));
+  };
   ws.onmessage=e=>{
     if(socket!==ws)return;
     const msg=JSON.parse(e.data);
-    if(msg.pong||msg.left)return;
+    if(msg.pong)return pong?.();
+    if(msg.left)return;
+    if(Object.hasOwn(msg,'repayment')&&!msg.players){
+      busy=false;state.repayment=msg.repayment;
+      controls();lenderStatus();
+      toast(msg.repayment?'已预约 · 本手结算后自动扣款':'已取消预约');return;
+    }
     if(msg.archive)return book.receive(msg.archive);
     if(msg.socialLinks){state.links=msg.socialLinks;return;}
     if(msg.gesture)return gesture(msg.gesture);
@@ -287,8 +309,15 @@ function connect(request,code){
       document.body.classList.add('playing');
       if(!msg.practice)window.history.replaceState(null,'','?room='+room);
     }
+    if(panel.open&&panel.dataset.kind==='break'&&(msg.hand!==old?.hand||msg.stage!=='betting'||msg.players[msg.seat].fold))panel.close();
     if(panel.open&&panel.dataset.kind==='raise'&&(!msg.actions||msg.hand!==old?.hand||msg.bet!==old.bet))panel.close();
     if(panel.open&&panel.dataset.kind==='pawn'&&!msg.canPawn)panel.close();
+    if(panel.open&&panel.dataset.kind==='ledger'){
+      if(msg.canPawn)pawnshop();
+      else if(msg.actions&&!old?.actions)panel.close();
+      else ledger();
+    }
+    if(msg.skipped&&!old?.skipped)toast('结算后筹码不足，本次还款预约已取消');
     if(panel.open&&panel.dataset.kind==='social'){
       if(msg.hand!==old?.hand||!msg.players[panel.dataset.seat])panel.close();
       else interactions(+panel.dataset.seat);
@@ -319,29 +348,75 @@ function connect(request,code){
   ws.onclose=e=>{
     clearTimeout(timeout);
     if(socket!==ws)return;
-    socket=null;
+    cover(true);socket=null;
+    if(!opened&&canFallback)return connect(request,null,true);
+    $('latency').textContent='重连中';$('latency').dataset.quality='slow';
     if(!token||e.code===4001){reset();toast(e.code===4001?'此座位已在其他窗口打开':'连接失败，请稍后重试');return;}
     $('controls').textContent='正在重连…';
-    retry=setTimeout(()=>connect({type:'resume',token},room),1800);
+    retry=setTimeout(()=>connect({type:'resume',token},room),850);
   };
 }
-setInterval(()=>{if(socket?.readyState===1)socket.send('{"type":"ping"}');},22000);
+
 function send(type,body={}){
   if(busy||socket?.readyState!==1)return;
   busy=true;
   for(const b of $('controls').querySelectorAll('button'))b.disabled=true;
   socket.send(JSON.stringify({type,version:state.version,...body}));
 }
-function action(move,amount){panel.close();send('action',{move,amount});}
+function action(move,amount){cover();panel.close();send('action',{move,amount});}
+function seatChoice(type,value){
+  cover(true);
+  send(type,{value,match:state.match,hand:state.hand,choice:state.choice});
+}
+$('breakBtn').onclick=()=>{
+  const me=state.players[state.seat];
+  if(me.away)return seatChoice('away',false);
+  if(state.stage!=='betting'||me.fold)return seatChoice('away',true);
+  dialog('暂时离桌？','<p>本手轮到你时，能过牌就过牌，否则自动弃牌。已投入的筹码留在底池。</p>'+
+    '<p>从下一手起不发牌、不扣盲注，筹码和称号保留。回来后点「回桌」再准备。</p>'+
+    button('confirmBreak','确认暂离','primary'),'break');
+  $('confirmBreak').onclick=()=>{panel.close();seatChoice('away',true);};
+};
+function lenderStatus(){
+  const el=$('lender');
+  el.hidden=!!sample;
+  el.classList.toggle('outstanding',!!state.debt);
+  el.title=state.repayment?'已预约还款':state.debt?'待还 '+fmt(state.debt):'查看抵押和还款';
+}
+$('lender').onclick=()=>state.canPawn?pawnshop():ledger();
+function ledger(){
+  const {loans=[],debt,stage,players,seat,repayment}=state;
+  const me=players[seat],reserve=['betting','runout'].includes(stage);
+  const canPay=!me.returning&&(reserve||['rebuy','result'].includes(stage));
+  const pay=(id,n)=>'<button data-pay="'+id+'" '+(!canPay||repayment||(!reserve&&me.stack<=n)?'disabled':'')+'>'+
+    (reserve?'预约':'')+(id==='all'?'全部还清':'还款')+'</button>';
+  const rows=pledges.map(o=>{
+    const l=loans.find(l=>l.id===o.id);
+    const status=!l?'未使用':l.paid?'已还清':repayment==='all'||repayment===o.id?'已预约':pay(o.id,l.principal);
+    return '<div>'+prop(o.id)+'<span>'+o.item+'</span><b>'+fmt(l?.principal??o.amount)+'</b>'+status+'</div>';
+  }).join('');
+  const tip=stage==='finished'?'本场已结束，下场重新记账。':me.returning?'下一手到账 '+fmt(me.returning)+' 枚。':
+    !debt?'筹码归零时可选一件抵押物，下手返场。每件限用一次，在线选择不限时。':
+    (reserve?'本手结算后扣款，筹码不足则取消预约。':'现在还款，立即扣除本金。')+'还款后至少保留 1 枚。结算时能留下 10,000 枚则自动还清。';
+  dialog('黑心放贷','<div class="loanBook"><div>'+actor(0)+'<span>金大牙 · 待还本金</span><strong>'+fmt(debt)+'</strong></div>'+
+    rows+'</div><p>'+tip+'</p>'+(repayment?button('cancelPay','取消还款预约'):
+    loans.filter(l=>!l.paid).length>1&&canPay?pay('all',debt):''),'ledger');
+  for(const el of panel.querySelectorAll('[data-pay],#cancelPay'))el.onclick=()=>{
+    if(busy||socket?.readyState!==1)return;
+    const id=el.dataset.pay||'cancel';
+    panel.close();
+    send('repay',{id,hand:state.hand,match:state.match});
+  };
+}
 function pawnshop(preview=false){
   const used=preview?[]:state.used;
   const debt=preview?0:state.debt;
   dialog('黑心放贷'+(preview?' · 试玩':''),'<div class="pawnbroker">'+actor(0)+''+
-    '<div class="bubble"><b>金大牙</b> <button id="repeatLine" type="button" aria-label="重播英文配音" title="重播英文配音">↻ 重播</button>'+(preview||!state.time?'':'<b data-countdown></b>')+
+    '<div class="bubble"><b>金大牙</b> <button id="repeatLine" type="button" aria-label="重播英文配音" title="重播英文配音">↻ 重播</button>'+
     '<p id="line" aria-live="polite"></p></div></div>'+
     '<div class="pledges">'+pledges.map(o=>'<button class="pledge" data-item="'+o.id+'" aria-pressed="false" '+(used.includes(o.id)?'disabled':'')+'>'+
       prop(o.id)+'<span>'+o.item+'</span><b>+'+fmt(o.amount)+'</b><small>'+(used.includes(o.id)?'已抵押':'绰号 · '+o.mark)+'</small></button>').join('')+'</div>'+
-    '<p id="terms">每次破产只选一件，每件本场限用一次。下一手到账，场终清账。仅限虚拟道具和筹码。</p>'+
+    '<p id="terms">在线选择不限时。每次破产只选一件，每件本场限用一次。下一手到账，场终清账。仅限虚拟道具和筹码。</p>'+
     button('sign','请选择抵押物','primary',true)+button('watch',preview?'返回游戏规则':'不借，转入观战','skip'),preview?'demo':'pawn');
   clock();
   scene('loan');
@@ -436,25 +511,32 @@ function player(p,i){
   const full=players.length>6;
   const [x,y]=(portrait.matches?(full?tallFull:tall):(full?wideFull:wide))[place];
   const style='--x:'+x+'%;--y:'+y+'%;--tint:'+tints[i];
-  const hole=(!p.fold||me)?p.cards.map(card).join(''):'';
+  const tucked=me&&phone.matches&&p.cards.length;
+  const hole=tucked?pocket(p.cards):(!p.fold||me)?p.cards.map(card).join(''):'';
   const name=p.bot?p.name.split('·').at(-1):p.name;
   let marker=p.last;
   if(waiting)marker=state.owner===i?'房主':'已入座';
   else if(won)marker='+'+fmt(p.won);
   else if(p.returning)marker='下手 +'+fmt(p.returning);
   else if(!p.stack)marker=state.awards.length||!p.cards.length?'破产':'全下';
-  const summary=!p.online?'离线':marker+(p.in&&!won?' '+fmt(p.in):'');
+  const eligible=p.stack||p.returning;
+  const status=p.away?'暂离':!p.online?'离线':state.lineup&&eligible&&!p.bot?(p.ready?'已准备':'待准备'):
+    !waiting&&eligible&&!p.cards.length?'下手回桌':'';
+  if(marker==='小盲'||marker==='大盲')marker='已投';
+  const summary=status||(phone.matches&&turn===i&&!me?'行动中':marker+(p.in&&!won?' '+fmt(p.in):''));
+  const roles=[dealer===i&&'庄家',state.smallBlind===i&&'小盲',state.bigBlind===i&&'大盲'].filter(Boolean).join('·');
+  const position=roles?'<span class="position '+(dealer===i?'dealer':state.smallBlind===i?'smallBlind':'bigBlind')+'">'+roles+'</span>':'';
   const all=!waiting&&!state.awards.length&&p.cards.length&&!p.stack&&!p.fold;
   const plaque=all?'<b class="ingot">ALL IN <small>全下 · '+fmt(p.committed||p.in)+'</small></b>':'';
-  return '<div class="seat '+(me?'me ':'')+(p.fold?'fold ':'')+(turn===i?'current ':'')+(won?'winner':'')+'" data-place="'+place+'" style="'+style+'">'+
-    '<div class="hole" '+(me&&hole?'tabindex="0" aria-label="按住查看底牌"':'')+'>'+hole+'</div>'+
+  return '<div class="seat '+(me?'me ':'')+(p.fold?'fold ':'')+(p.away?'away ':'')+(p.ready?'prepared ':'')+(turn===i?'current ':'')+(won?'winner':'')+'" data-place="'+place+'" style="'+style+'">'+
+    (tucked?hole:'<div class="hole" '+(me&&hole?'tabindex="0" aria-label="按住查看底牌"':'')+'>'+hole+'</div>')+
     (p.stack?'<div class="bank">'+bank(p.stack)+'</div>':'')+
-    (!waiting?assets(p):'')+(state.links?.[i]?.streak<=-3?'<span class="enemy">宿敌</span>':'')+
-    '<div class="identity" data-medals="'+i+'"><button class="tag" aria-label="'+esc(name)+(waiting?' 的荣誉榜':me?' · 动作与履历':' · 互动')+'"><span class="initial">'+esc(Array.from(name)[0])+'</span><span class="who"><span>'+esc(name)+(me?' · 我':p.bot?' · 电脑':'')+'</span><b class="cash">'+fmt(p.stack)+'</b></span>'+
-    (dealer===i?'<span class="dealer" title="庄位">D</span>':'')+'</button>'+
+    (state.links?.[i]?.streak<=-3?'<span class="enemy">宿敌</span>':'')+
+    '<div class="identity" data-medals="'+i+'"><button class="tag" aria-label="'+esc(name)+(roles?' · '+roles:'')+(waiting?' 的荣誉榜':me?' · 动作与履历':' · 互动')+'"><span class="initial">'+esc(Array.from(name)[0])+'</span><span class="who"><span>'+esc(name)+(me?' · 我':p.bot&&!phone.matches?' · 电脑':'')+'</span><b class="cash">'+fmt(p.stack)+'</b></span>'+
+    position+'</button>'+
     '<span class="rank">'+badgeList(p)+'</span></div>'+
-    (summary?'<div class="put '+(won?'win ':'')+'">'+
-    (p.in||won?'<span class="stack">'+pile(p.in||p.won)+'</span>':'')+(plaque||summary)+'</div>':'')+
+    (summary?'<div class="put '+(won?'win ':'')+(status?'seatStatus':'')+'">'+
+    (p.in||won?'<span class="stack">'+pile(p.in||p.won)+'</span>':'')+(status||plaque||summary)+'</div>':'')+
     (me?personal(p):'')+'</div>';
 }
 let resultIndex=0,resultTimer;
@@ -501,7 +583,7 @@ function animateResult(result,original){
   const source=$('seats').children[state.players.indexOf(result.player)];
   const rect=el=>el?.getBoundingClientRect();
   moveToPodium(root.querySelector('.laureate'),rect(source.querySelector('.tag')),240,720);
-  const hole=source.querySelectorAll('.hole .card');
+  const hole=source.querySelectorAll('.hole > .card,.hole > .leaf');
   root.querySelectorAll('.winning-hole .card').forEach((el,i)=>moveToPodium(el,rect(hole[i]),340+i*80,680));
   root.querySelectorAll('.board>*').forEach((el,i)=>{
     moveToPodium(el,original[i],0,405);
@@ -541,7 +623,7 @@ function clock(){
     const id=state.match+':'+state.hand+':'+state.turn;
     if(reminded!==id){reminded=id;stageFx.talk(4,0);}
   }
-  for(const el of document.querySelectorAll('#clock,[data-countdown]')){
+  for(const el of document.querySelectorAll('#clock')){
     el.textContent=Math.max(0,Math.ceil((ends-Date.now())/1000))+'s';
   }
 }
@@ -549,7 +631,12 @@ setInterval(clock,250);
 function controls(){
   const {stage,seat,players,owner,practice,turn,actions,time,bet}=state;
   const host=owner===seat,me=players[seat],dock=$('controls');
-  const timed=time&&(stage==='result'||stage==='rebuy'||stage==='betting'&&!players[turn].bot);
+  const timed=time&&stage==='betting'&&!players[turn].bot;
+  const pause=$('breakBtn');
+  pause.hidden=!!(sample||practice||state.choice===undefined||!state.hand||stage==='finished'||(!me.stack&&!me.returning));
+  pause.textContent=me.away?'回桌':'暂离';
+  pause.title=me.away?'回桌后需重新准备':'保留座位，下手起不发牌、不扣盲注';
+  pause.classList.toggle('primary',!!me.away);
   const hint=text=>'<span class="hint">'+text+(timed?'<span id="clock"></span>':'')+'</span>';
   if(studio){
     dock.innerHTML=button('screening','视听演示','primary')+button('restart','再来一手')+button('toTour','称号演出');
@@ -582,7 +669,7 @@ function controls(){
     }
   }else if(stage==='rebuy'){
     if(state.canPawn){
-      dock.innerHTML=button('pawn','黑心放贷','primary')+button('pass','观战')+(time?'<span id="clock"></span>':'');
+      dock.innerHTML=button('pawn','黑心放贷','primary')+button('pass','观战');
       $('pawn').onclick=()=>pawnshop();
       $('pass').onclick=()=>choosePawn('pass');
     }else dock.innerHTML=button('details','结算记录')+hint('等待 '+state.pending+' 人选择');
@@ -593,11 +680,26 @@ function controls(){
     if($('next'))$('next').onclick=()=>send('next');
     if($('gala'))$('gala').onclick=()=>book.open('颁奖');
     if(host)$('again').onclick=()=>send('again');
+  }else if(stage==='result'&&!practice&&!state.lineup){
+    dock.innerHTML=button('details','结算记录')+hint('等待牌桌更新');
+    $('details').onclick=history;
+  }else if(stage==='result'&&!practice){
+    const {ready,required,spectate}=state.lineup;
+    const progress=ready+' / '+required;
+    dock.innerHTML=button('details','结算记录')+(spectate?button('watchNext','观战下一手','primary'):
+      me.away?hint('暂离中 · 保留座位'):!me.stack&&!me.returning?hint('观战 · 准备 '+progress):
+      button('ready',(me.ready?'取消准备 ':'准备 ')+progress,me.ready?'':'primary'));
+
+    $('details').onclick=history;
+    if($('ready'))$('ready').onclick=()=>seatChoice('ready',!me.ready);
+    if($('watchNext'))$('watchNext').onclick=()=>seatChoice('watchNext');
   }else if(stage==='result'){
     const next=me.returning?'下一手 +'+fmt(me.returning):specialFor(state.hand+1)?.name||'下一手';
-    dock.innerHTML=button('details','结算记录')+(practice?button('next',next,'primary'):hint(next));
+    dock.innerHTML=button('details','结算记录')+button('next',next,'primary');
     $('details').onclick=history;
     if($('next'))$('next').onclick=()=>send('next');
+  }else if(me.away){
+    dock.innerHTML=hint('暂离中 · 筹码和座位保留');
   }else if(actions){
     const all=actions.call===me.stack;
     const callLabel=actions.call?(all?'全下 ':'跟注 ')+fmt(actions.call):'过牌';
@@ -617,7 +719,12 @@ function controls(){
 function render(old,resume=false){
   const {players,practice,big,hand}=state;
   const table=document.querySelector('.table'),n=Math.max(2,players.length);
+  if(resume||old?.match!==state.match||old?.hand!==hand||
+    (!old?.players[old.seat]?.fold&&players[state.seat].fold)||old?.actions&&!state.actions)cover(true);
   table.style.setProperty('--seats',n);
+  table.style.setProperty('--rows',Math.max(1,Math.ceil((players.length-1)/3)));
+  table.dataset.count=players.length;
+  table.dataset.stage=state.stage;
   table.classList.toggle('full',n>6);
   table.classList.toggle('triple',specialFor(hand)?.id==='triple');
   $('room').innerHTML='<span>'+(practice?'人机练习':'房间 '+room+' ↗')+'</span>'+(hand?'<span>盲注 '+big/2+' / '+big+'</span>':'');
@@ -628,6 +735,7 @@ function render(old,resume=false){
   $('special').textContent=special?'✦ '+special.name:'第 '+(hand+4-hand%4)+' 手\n'+upcoming.name;
   $('special').onclick=()=>dialog((special?'本手 · ':'预告 · ')+(special||upcoming).name,
     '<p>'+(special||upcoming).rule+'</p><p>每四手轮换一次，牌堆始终独立洗牌。</p>');
+  placeHostess();lenderStatus();
   const prev=capture();
   if(!old||old.hand!==hand||state.awards.length&&!old.awards.length)badgePage=0;
   drawSeats(state,old,players.map(player).join(''));
@@ -647,6 +755,15 @@ function updateNotice(){
     notice.textContent='筹码归零 · 可抵押虚拟道具返场，或选择观战';
     return;
   }
+  if(state.lineup&&!award){
+    const {count,spectate}=state.lineup,me=state.players[state.seat];
+    const waiting=state.players.filter(p=>p.online&&!p.bot&&!p.away&&!p.ready&&(p.stack||p.returning));
+    const text=me.away?'点「回桌」后再准备':spectate?'仅剩电脑对局，可继续观战':
+      count<2?'至少需要两位在桌玩家，等待回桌':
+      !me.ready&&me.returning?'下一手到账 '+fmt(me.returning)+' · 请准备':
+      '等待 '+waiting.map(p=>p===me?'你':p.name).join('、')+' 准备';
+    notice.innerHTML='<span class="message">'+esc(text)+'</span>';return;
+  }
   if(state.players[state.seat].returning&&!award){
     notice.textContent='借款已确认 · 下一手发牌时返场';return;
   }
@@ -658,6 +775,7 @@ function updateNotice(){
     if(state)updateNotice();
   },announcements.length>3?1200:1900);
 }
+phone.addEventListener('change',()=>{if(state)render(state,true);});
 portrait.addEventListener('change',()=>{if(state)render(state);});
 const code=new URL(location.href).searchParams.get('room');
 let previous;
@@ -682,7 +800,7 @@ if(['#tour','#studio'].includes(location.hash)){
 }else if(previous?.token&&(!code||code===previous.room)){
   token=previous.token;
   connect({type:'resume',token},previous.room);
-}else if(/^[1-9]\d{5}$/.test(code))entry(false,code);
+}else if(/^\d{6}$/.test(code))entry(false,code);
 function previewLink(){
   if(location.hash!=='#loan')return;
   window.history.replaceState(null,'',location.pathname+location.search);

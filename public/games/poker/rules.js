@@ -1,6 +1,5 @@
 export const CAPACITY=10;
 export const BUY_IN=10000;
-export const pawnSeconds=25;
 export const gestures=['敲击桌面','把玩筹码','擦汗','扶额','拍桌','摊手','鼓掌','喝茶','假装数钱','双手祈祷'];
 export const GIFT=100;
 export const reactions={

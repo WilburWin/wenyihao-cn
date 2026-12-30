@@ -1,0 +1,242 @@
+/* Table utilities: the indicator measures the socket actually carrying the hand. */
+#latency{font:12px/1.4 system-ui;color:#d4c9ad;white-space:nowrap;font-variant-numeric:tabular-nums}
+#latency:before{content:"";display:inline-block;width:7px;height:7px;margin-right:5px;background:currentColor;border-radius:50%;box-shadow:0 0 7px currentColor}
+#latency[data-quality=fast]:before{color:#83e5aa}
+#latency[data-quality=fair]:before{color:#ebc687}
+#latency[data-quality=slow]{color:#ff9982}
+#lender{position:relative;padding:0 12px;min-height:36px;font-size:14px;white-space:nowrap;background:linear-gradient(#61342a,#311618);border-color:#b77e4a}
+#lender.outstanding:after{content:"";position:absolute;right:-3px;top:-3px;width:9px;height:9px;border-radius:50%;background:#f95d3d;box-shadow:0 0 6px #ffae52}
+#panel[data-kind=ledger]{width:min(94vw,445px);background:radial-gradient(ellipse at top,#5f2f24,#241516 88%);padding:20px}
+#panel[data-kind=ledger] h2{margin-bottom:6px}
+.loanBook>div{display:flex;gap:7px;align-items:center;padding:6px 0;border-bottom:1px solid #ebc6874a;font-size:13px;color:#e1b881}
+.loanBook strong,.loanBook b{font:bold 17px var(--type);color:var(--ink)}
+.loanBook strong{font-size:23px}
+.loanBook span{flex:1;color:var(--ink)}
+.loanBook :is(.face,.prop){width:clamp(36px,12vw,64px);height:clamp(34px,7dvh,60px);object-fit:contain}
+.loanBook button{padding:0 7px;min-height:38px;font-size:12px}
+#content>:is([data-pay],#cancelPay){width:100%}
+@media(max-width:1290px){
+  .playing header{gap:10px;padding-inline:2vw}
+  .playing header .brand{display:none}
+  .playing #room{flex-flow:column;gap:0;align-items:flex-start}
+}
+@media(max-width:920px){
+  .playing #special{font-size:11px;max-width:6.5em;white-space:pre-line;padding:2px 6px}
+  .playing .tools{gap:4px}
+  .playing header .icon{width:34px;min-height:34px}
+}
+
+/* At the dinner table the phone is a personal rail, not a scaled-down oval. */
+.phone [data-flag=peek],.phone.playing header .brand,.phone.playing #honors span,
+.phone #play:before,.phone #play:after{display:none}
+.phone.playing{min-height:320px;overflow:clip;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
+.phone.playing header{
+  display:grid;grid-template-columns:auto 1fr auto auto auto;align-items:center;
+  gap:4px 7px;padding:5px 3vw 6px;position:relative;z-index:4;
+}
+.phone.playing #room{grid-column:2;grid-row:1;justify-self:start;align-items:start;font-size:13px;min-height:36px;padding:0;gap:0}
+.phone.playing #room span+span{font-size:10px;color:var(--muted)}
+.phone #latency{grid-area:2 / 1 / 3 / 3;font-size:11px;text-align:left;padding-left:4px}
+.phone #honors{grid-area:1 / 3;width:36px;padding:0;border-radius:50%;height:36px;min-height:36px;font-size:16px}
+.phone #honors svg{display:block}
+.phone #honors:after{content:none}
+.phone.playing .tools{grid-area:1 / 4 / 2 / 6;gap:5px}
+.phone.playing .icon{width:36px;min-height:36px}
+.phone #lender{grid-area:2 / 5;min-height:30px;font-size:12px;padding:0 10px}
+.phone.playing #special{grid-area:2 / 3 / 3 / 5;max-width:none;white-space:normal;min-height:30px;font-size:11px;line-height:1.1;border-radius:9px}
+.phone.playing main{grid-row:2}
+.phone.playing main .table{
+  width:min(98cqw,600px);height:99cqh;--rim:10px;border-radius:30px;
+  box-shadow:0 4px 10px #000b,inset 0 1px #ffe8bc;
+}
+.phone .table #play{
+  --foot:clamp(94px,24cqh,158px);
+  --pitch:clamp(50px,11.6cqh,77px);
+  --rack:calc(var(--pitch) * var(--rows) + 15px);
+  --u:min(.97cqw,1cqh);font-size:clamp(12px,3.6cqw,17px)
+}
+.phone .table[data-count="1"] #play{--rack:15px}
+.phone .table[data-count="2"] #play,.phone .table[data-count="3"] #play,.phone .table[data-count="4"] #play{--pitch:clamp(68px,19cqh,128px)}
+.phone #seats{
+  position:absolute;top:16px;left:4.5%;right:4.5%;display:flex;flex-wrap:wrap;
+  align-items:center;justify-content:center;gap:0 2%;height:calc(var(--rack) - 15px)
+}
+.phone #seats .seat:not(.me){
+  width:32%;left:auto;top:auto;transform:none;position:relative;font-size:clamp(11px,3.15cqw,15px);
+  height:var(--pitch);display:flex;align-items:center;justify-content:center;--cw:min(5cqw,3.6cqh)
+}
+.phone .table:is([data-count="2"],[data-count="3"]) #seats .seat:not(.me){width:44%;font-size:clamp(12px,3.8cqw,18px)}
+.phone #seats .seat:not(.me) .bank,.phone #seats .seat:not(.me) .initial,
+.phone #seats .put .stack,.phone #seats .seat:not(.me) .hole:has(.back){display:none}
+.phone #seats .seat:not(.me) .identity{position:relative}
+.phone #seats .seat:not(.me) .tag{padding:3px 5px;border-radius:9px;min-height:32px}
+.phone #seats .seat:not(.me) .who{display:grid;gap:1px;line-height:1.1;text-align:left;grid-template-columns:minmax(0,1fr)}
+.phone #seats .seat:not(.me):has(.put,.hole:not(:empty)) .who span{max-width:55%}
+.phone #seats .seat:not(.me) .cash{font-size:1.04em;font-variant-numeric:tabular-nums;font-family:Georgia,serif}
+.phone #seats .seat:not(.me) .identity .tag{border-left:3px solid var(--tint)}
+.phone #seats .seat:not(.me) .who span{font-size:1em;max-width:95%}
+.phone #seats .seat .position{font-size:10px;right:-2px;top:-8px;padding:1px 4px;min-width:0}
+.phone #seats .seat.me .position{right:0;top:-10px}
+.phone #seats .seat:not(.me) .tag:has(.position) .who span{max-width:57%}
+.phone #seats .seat .rank{line-height:1;font-size:clamp(9px,2.47cqw,12px);gap:1px;max-width:100%;overflow:hidden;padding:1px 2px 2px}
+.phone #seats .seat .rank i{padding:0 1px}
+.phone #seats .seat:not(.me) .put{
+  overflow-wrap:anywhere;pointer-events:none;position:absolute;left:auto;top:calc(50% - 8px);right:4px;transform:translateY(-50%);
+  font-size:.85em;max-width:45%;text-align:right;white-space:normal;line-height:1.05;justify-content:end;
+}
+.phone #seats .seat:not(.me).current .put{color:#ffe188;font-weight:bold}
+.phone #seats .seat:not(.me) .hole{bottom:auto;top:calc(50% - 25px);right:4px;left:auto;transform:none;z-index:1;pointer-events:none}
+.phone #seats .seat:not(.me):has(.hole .card:not(.back)) .put{display:none}
+.phone #seats .seat .ingot{font-size:0}
+.phone #seats .seat .ingot small{font-size:10px}
+.phone #seats .seat .enemy{top:0;left:0;font-size:9px}
+.phone #play #center{
+  top:var(--rack);bottom:var(--foot);height:auto;left:4%;width:92%;gap:clamp(6px,2cqh,16px);
+  --space:calc(100cqh - var(--rack) - var(--foot));
+  --win-card:min(15cqw,calc(var(--space) * .24));--winner-hole:calc(.73 * var(--win-card));
+}
+.phone #center .pot{font-size:1.12em;gap:.5em;height:5cqh}
+.phone #center .round{font-size:.94em}
+.phone #center:not(.reveal) .board{--cw:min(16.3cqw,calc(var(--space) * .34));gap:1.15cqw}
+.phone #center.reveal .board{top:47%}
+.phone #center .podium{bottom:calc(53% + var(--win-card) * .76)}
+.phone #center .presentation{top:calc(47% + var(--win-card) * 1.44 + 6px)}
+.phone #center .laureate{font-size:clamp(11px,3cqw,16px);padding:.25em .85em}
+.phone #seats .seat.me{
+  position:absolute;left:0;right:0;top:calc(100cqh - var(--foot) - 16px);width:100%;height:calc(var(--foot) - 14px);
+  display:flex;align-items:center;transform:none;border-top:1px solid #ebc68785;
+  background:linear-gradient(#02151070,transparent);border-radius:0 0 17px 17px;
+  --cw:min(15cqw,calc(var(--foot) * .38));font-size:clamp(12px,3.5cqw,17px);
+}
+.phone #seats .me .identity{width:39%;margin-left:2%}
+.phone #seats .me .who b{font-size:1.28em}
+.phone #seats .seat.me .put{left:2%;top:calc(50% + 34px);width:39%;font-size:.85em}
+.phone #seats .seat.me .bank{right:2%;left:auto;bottom:37%;width:17%;justify-content:center}
+.phone #seats .seat.me .bank .chip{width:42%;max-height:9cqh;object-fit:contain;margin:0 -4%}
+.phone #seats .seat.me .private{
+  display:none;position:absolute;right:0;left:auto;top:50%;bottom:auto;transform:translateY(-50%);
+  padding:0;background:none;border:none;font-size:11px;white-space:normal;width:21%;line-height:1.25;
+}
+.phone #seats .me .private .minis{display:flex;flex-wrap:wrap;justify-content:center;font-size:10px}
+.phone #seats .me:has(.pocket[aria-pressed=true]) .private{display:grid}
+.phone #seats .me:has(.pocket[aria-pressed=true]) .bank{display:none}
+.phone #seats .me:has(.hole:empty) .identity{margin:auto}
+.phone #seats .me:has(.hole:empty) .put{left:30%}
+.phone #seats .me .pocket{
+  position:absolute;inset:0 auto 0 42%;width:36%;z-index:2;gap:0;align-items:center;cursor:pointer;
+  transform:none!important;translate:none;scale:1;filter:none;touch-action:manipulation;border:0;
+  background:none;box-shadow:none;padding:0 0 17px;perspective:540px;
+}
+.phone #seats .me .pocket:after{
+  content:"点击看牌";position:absolute;bottom:4%;left:0;right:0;text-align:center;
+  font:600 11px/1.25 system-ui;color:#ffe19d;letter-spacing:.1em;text-shadow:0 1px 3px #000
+}
+.phone #seats .me .pocket[aria-pressed=true]:after{content:"点击扣回"}
+.pocket .leaf{position:relative;flex:none;width:var(--cw);aspect-ratio:136/196;perspective:460px;rotate:-6deg}
+.pocket .leaf+.leaf{rotate:6deg}
+.triple .pocket .leaf{margin:0 calc(var(--cw) * -.135)}
+.triple .pocket .leaf:nth-child(2){rotate:0deg}
+.pocket .turner{
+  position:absolute;inset:0;transform-style:preserve-3d;transform:rotateY(0deg);
+  transition:transform .36s cubic-bezier(.22,.72,.26,1) calc(var(--i) * 42ms)
+}
+.pocket[aria-pressed=true] .turner{transform:translateY(-4%) rotateY(180deg)}
+.phone #seats .me .pocket .card{
+  position:absolute;inset:0;rotate:none;translate:none;clip-path:none;margin:0;
+  backface-visibility:hidden;-webkit-backface-visibility:hidden;transform:translateZ(.4px);
+}
+.phone #seats .me .pocket .card:not(.back){transform:rotateY(180deg) translateZ(.4px)}
+.pocket.instant .turner,.quiet .pocket .turner{transition:none}
+@media(prefers-reduced-motion:reduce){.pocket .turner{transition:none}}
+.phone.playing #dock{grid-row:3;display:block;margin:0;padding:0 3vw 10px}
+.phone #notice{font-size:clamp(12px,3.3vw,15px);margin:0;min-height:32px;max-width:none}
+.phone #controls{min-height:48px;gap:8px}
+.phone #controls button{flex:1;max-width:47%;min-width:0;width:auto;height:48px;font-size:clamp(14px,4vw,18px);padding:0 4px}
+.phone #controls .hint{color:#ffe4ab;font-size:15px}
+.phone #dock,.phone #notice{min-width:0}
+.phone #notice{overflow:hidden}
+.phone #statusRail{gap:6px}
+.phone #statusRail:has(#breakBtn:not([hidden])){padding-block:3px;justify-content:space-between}
+.phone #statusRail #notice{flex:1}
+.phone #breakBtn{min-height:30px;padding:0 12px;font-size:13px}
+.phone #controls #ready{font-size:clamp(13px,3.7vw,16px)}
+@media(max-height:630px) and (min-aspect-ratio:6/5){
+  .phone #statusRail #notice{max-width:none}
+}
+.phone #seats .seat:not(.me):has(.position) .put{top:calc(50% - 3px)}
+.phone #seats .seat:not(.me):has(.hole .card:not(.back)) .seatStatus{
+  display:flex;top:calc(50% - 3px);right:3px;background:#10221cef;padding:1px 3px;border-radius:5px
+}
+.phone #seats .seat:not(.me):has(.hole .card:not(.back)) .position{right:auto;left:-2px}
+.phone #seats .seat:not(.me):has(.hole .card:not(.back)) .hole{top:calc(50% - 35px)}
+@media(max-height:650px){
+  .phone #seats .seat:not(.me) .position{top:-2px;right:-2px;font-size:9px}
+  .phone #seats .seat:not(.me):has(.position) .put{top:calc(50% - 1px)}
+  .phone #seats .seat:not(.me):has(.hole .card:not(.back)) .hole{top:calc(50% - 29px)}
+  .phone #statusRail:has(#breakBtn:not([hidden])){padding-block:2px}
+}
+.phone #seats .seat:not(.me) .put .ingot{border:0;box-shadow:none;color:#ffb06e;background:none}
+
+.phone .table[data-stage=waiting] #seats .seat:not(.me) .cash{visibility:hidden}
+.phone .table[data-stage=waiting] #seats .seat:not(.me) .who span{max-width:100%}
+.phone .table[data-stage=waiting] #seats .seat:not(.me) .put{max-width:none;left:7px;right:auto;top:calc(50% - 1px);font-size:10px;color:#ebc687}
+.phone .table[data-stage=waiting] #seats .seat.me .put{display:none}
+.phone #hostess{top:calc(env(safe-area-inset-top) + 3px);align-items:center;justify-content:center;gap:2px;max-width:94vw}
+.phone #hostess .face{width:38px;height:38px}
+.phone #hostess div{padding:4px 8px;font-size:11px;max-width:77vw;line-height:1.24}
+.phone #hostess b{display:inline;margin-right:6px}
+.phone #play #hostess{position:absolute;top:auto;bottom:calc(var(--foot) + 6px)}
+.phone:has(#bulletin:not([hidden])) #hostess{display:none}
+@media(max-aspect-ratio:6/5) and (min-height:650px){
+  .phone .table:is([data-count="2"],[data-count="3"],[data-count="4"]) #seats .seat:not(.me){padding-top:3cqh}
+  .phone .table:is([data-count="2"],[data-count="3"],[data-count="4"]) #seats .seat:not(.me) .put{margin-top:1.5cqh}
+  .phone .table:is([data-count="2"],[data-count="3"],[data-count="4"]) #seats .seat:not(.me) .hole:has(.back){
+    display:flex;--cw:min(7cqw,4cqh);top:auto;bottom:calc(50% + 14px - 1.5cqh);right:11%;z-index:-1
+  }
+  .phone .table:is([data-count="2"],[data-count="3"],[data-count="4"]) #seats .seat:not(.me) .bank{
+    display:flex;left:5%;width:37%;bottom:calc(50% + 17px - 1.5cqh)
+  }
+  .phone .table[data-stage=betting]:not(.full) #center:before{
+    content:"♠   LAS VEGAS   ♠";position:absolute;top:6%;letter-spacing:.22em;
+    font:700 clamp(10px,3cqw,18px) Georgia;white-space:pre;color:#fff0ad59;
+    text-shadow:0 1px #062d2680;box-shadow:0 1px #edcf8438;padding:5px 14px
+  }
+}
+@media(max-height:650px){
+  .phone #controls button,.phone #controls{height:42px;min-height:42px}
+  .phone #notice{min-height:25px}
+  .phone #seats .me .tag{padding:2px 5px}
+  .phone #seats .seat.me .put{top:calc(50% + 25px)}
+}
+@media(max-width:355px){
+  .phone.playing header{gap:3px;padding-inline:2vw}
+  .phone.playing .tools{gap:3px}
+  .phone.playing .icon,.phone #honors{width:33px;min-height:33px}
+  .phone #latency{font-size:10px}
+  .phone #seats .me .initial{display:none}
+}
+@media(min-aspect-ratio:6/5){
+  .phone.playing header{display:flex;justify-content:space-between;padding:3px 1.6vw;gap:5px}
+  .phone.playing .tools{margin-left:auto}
+  .phone.playing main .table{width:98cqw;--rim:8px;border-radius:21px}
+  .phone .table #play{--foot:clamp(82px,37cqh,138px);--pitch:26cqh;--rack:11px}
+  .phone .table #play #seats{width:46%;left:2%;top:4%;height:92%;align-content:space-evenly}
+  .phone .table #play #seats .seat:not(.me){font-size:11px;--cw:18px;height:26cqh}
+  .phone #seats .seat .rank{font-size:9px}
+  .phone #play #center{left:49%;width:49%;font-size:13px}
+  .phone #center:not(.reveal) .board{--cw:min(8cqw,calc(var(--space) * .32))}
+  .phone #play #center.reveal{--win-card:min(7cqw,calc(var(--space) * .23))}
+  .phone .table #seats .seat.me{left:103%;width:105%;top:calc(96cqh - var(--foot));font-size:13px;--cw:calc(var(--foot) * .38)}
+  .phone.playing #dock{display:flex;gap:1vw;padding:3px 2vw 7px}
+  .phone #statusRail{width:39%}
+  .phone #notice{font-size:12px}
+  .phone #controls{width:60%}
+  .phone #hostess:not([hidden]){display:flex}
+}
+@media(min-aspect-ratio:6/5) and (max-width:680px){
+  .phone.playing header{gap:2px}
+  .phone.playing .icon,.phone #honors{width:30px;min-height:30px}
+  .phone #latency{font-size:10px;white-space:normal;max-width:65px}
+  .phone #lender{padding:0 5px;font-size:11px}
+  .phone.playing #special{max-width:65px}
+}

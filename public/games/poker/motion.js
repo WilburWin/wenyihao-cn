@@ -83,7 +83,7 @@ export function drawSeats(s,old,html){
         child.replaceWith(dest);continue;
       }
       if(child.matches('.bank')&&p.stack===was.stack)continue;
-      if(child.matches('.hole')&&p.fold===was.fold&&String(was.cards)===String(p.cards))continue;
+      if(child.matches('.hole')&&child.matches('.pocket')===dest.matches('.pocket')&&p.fold===was.fold&&String(was.cards)===String(p.cards))continue;
       if(child.outerHTML!==dest.outerHTML)child.replaceWith(dest.cloneNode(true));
     }
     for(const child of Array.from(row.children)){
@@ -391,12 +391,12 @@ const root=$('#seats');
 root.addEventListener('pointerover',e=>{if(e.pointerType==='mouse')rattle(e.target);});
 root.addEventListener('pointerdown',e=>{
   rattle(e.target);
-  if(e.target.closest('.me .hole'))peek(true);
+  if(e.target.closest('.me .hole:not(.pocket)'))peek(true);
 });
 function peek(on){
   if(on&&!document.body.classList.contains('peeking')){play('fan');haptic(7);}
   document.body.classList.toggle('peeking',on);
 }
-root.addEventListener('keydown',e=>{if(e.target.matches('.me .hole')&&[' ','Enter'].includes(e.key)){e.preventDefault();peek(true);}});
+root.addEventListener('keydown',e=>{if(e.target.matches('.me .hole:not(.pocket)')&&[' ','Enter'].includes(e.key)){e.preventDefault();peek(true);}});
 for(const ev of ['pointerup','pointercancel','blur','keyup'])window.addEventListener(ev,()=>peek(false));
 document.body.classList.toggle('conceal',settings.peek);

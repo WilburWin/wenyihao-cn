@@ -56,6 +56,7 @@ function achievements(t,scores){
   },null):null;
   const names=['单骑','金对','双喜','三杰','顺风','花魁','福禄','四喜','天梯'];
   for(const [i,p] of t.players.entries()){
+    if(!p.cards.length&&!p.won)continue;
     p.streak=p.won?(p.streak||0)+1:0;
     const regret=winning&&p.fold&&p.cards.length&&compare(best([...p.cards,...t.board]).score,winning)>0;
     if(!regret&&!p.won&&!(scores[i]?.score[0]>=4))continue;
@@ -91,7 +92,7 @@ function victoryBadges(t,p,i,give){
 
 }
 // A loan decision is possible only between hands. Never re-open a settled pot.
-const nextSeat=p=>p.stack>0||p.returning>0;
+export const nextSeat=p=>p.stack>0||p.returning>0;
 function finishSettlement(t){
   if(t.players.some(p=>p.offer)){t.stage='rebuy';return;}
   const remaining=t.players.filter(nextSeat);
@@ -124,25 +125,56 @@ export function pawn(t,seat,id){
   p.offer=false;
   finishSettlement(t);
 }
-export function expireOffers(t){
+export function expireOffers(t,absent=()=>true){
   if(t.stage!=='rebuy')return;
-  for(const p of t.players)if(p.offer){
+  for(const p of t.players)if(p.offer&&absent(p)){
     p.offer=false;
-    log(t,p.name+' 超时，转入观战席','deal');
+    log(t,p.name+' 离线，转入观战席','deal');
   }
   finishSettlement(t);
 }
+function outstanding(p,id){
+  const loans=p.loans.filter(l=>!l.paid&&(id==='all'||l.id===id));
+  return {loans,amount:sum(loans,l=>l.principal)};
+}
+function collect(t,p,{loans,amount}){
+  p.stack-=amount;
+  for(const loan of loans)loan.paid=true;
+  paid(t,p,amount);
+  if(p.loans.some(l=>!l.paid)){
+    log(t,p.name+' 主动偿还本金 '+amount,'deal');
+    return;
+  }
+  if(!p.badges.some(b=>b.name==='上岸'))
+    p.badges.unshift({name:'上岸',kind:'event',hand:t.hand,why:'首次还清黑心放贷人的全部本金。'});
+  log(t,p.name+' 还清本金 '+amount+'，成功上岸','honor');
+}
+// Outstanding bets and side pots are immutable until settlement.
+export function repay(t,seat,id){
+  const p=t.players[seat];
+  if(!p||p.bot||p.left||p.returning)throw Error('当前不能还款');
+  if(['betting','runout'].includes(t.stage)){
+    if(id==='cancel'&&p.repay){delete p.repay;return;}
+    if(!outstanding(p,id).amount||p.repay)throw Error('请先核对还款预约');
+    p.repay=id;return;
+  }
+  const due=outstanding(p,id);
+  if(!['result','rebuy'].includes(t.stage)||!due.amount)throw Error('当前无此待还借款');
+  if(p.stack<=due.amount)throw Error('还款后需至少保留 1 枚筹码');
+  collect(t,p,due);
+  honors(t);
+}
 function settleLoans(t){
   for(const p of t.players){
-    const debt=sum(p.loans,l=>l.paid?0:l.principal);
-    if(debt&&p.stack>=BUY_IN+debt){
-      p.stack-=debt;
-      for(const loan of p.loans)loan.paid=true;
-      paid(t,p,debt);
-      if(!p.badges.some(b=>b.name==='上岸'))
-        p.badges.unshift({name:'上岸',kind:'event',hand:t.hand,why:'首次还清黑心放贷人的全部本金。'});
-      log(t,p.name+' 还清本金 '+debt+'，成功上岸','honor');
+    if(!p.cards.length)continue;
+    const all=outstanding(p,'all');
+    if(all.amount&&p.stack>=BUY_IN+all.amount)collect(t,p,all);
+    else if(p.repay){
+      const due=outstanding(p,p.repay);
+      if(due.amount&&p.stack>due.amount)collect(t,p,due);
+      else p.skipped=t.hand;
     }
+    delete p.repay;
     p.offer=!!(!p.bot&&!p.left&&p.loans.length<pledges.length&&!p.stack&&p.cards.length);
   }
 }
@@ -158,10 +190,12 @@ export function gift(t,from,to){
 function put(p,n){
   p.stack-=n;p.in+=n;p.total+=n;
 }
-export function deal(t){
-  if(!['waiting','result'].includes(t.stage)||t.players.filter(nextSeat).length<2)throw Error('还不能发牌');
+export function deal(t,include=()=>true){
+  // Sitting out is not elimination: preserve the seat, chips and any pending buy-in.
+  const playing=new Set(t.players.filter(p=>nextSeat(p)&&!p.away&&include(p)));
+  if(!['waiting','result'].includes(t.stage)||playing.size<2)throw Error('还不能发牌');
   t.hand++;
-  for(const p of t.players)if(p.returning){
+  for(const p of playing)if(p.returning){
     p.stack=p.returning;p.returning=0;
     log(t,p.name+' 带着 '+p.stack+' 枚筹码返场','deal');
   }
@@ -171,12 +205,13 @@ export function deal(t){
   if(special?.id==='double')t.big*=2;
   t.deck=shuffled();t.board=[];t.awards=[];t.paid=0;t.show=false;t.stage='betting';
   t.bet=t.raise=t.big;
-  t.dealer=next(t,t.dealer,p=>p.stack);
   for(const p of t.players){
-    Object.assign(p,{fold:!p.stack,last:p.stack?'':'出局',total:0,in:0,acted:null,cards:[],won:0});
+    const active=playing.has(p);
+    Object.assign(p,{ready:false,fold:!active,last:active?'':nextSeat(p)?'本手轮休':'出局',total:0,in:0,acted:null,cards:[],won:0});
   }
-  const small=t.players.filter(live).length===2?t.dealer:next(t,t.dealer,live);
-  const big=next(t,small,live);
+  t.dealer=next(t,t.dealer,live);
+  const small=t.smallBlind=playing.size===2?t.dealer:next(t,t.dealer,live);
+  const big=t.bigBlind=next(t,small,live);
   const holeCount=special?.id==='triple'?3:2;
   for(let i=0;i<holeCount;i++)for(let j=1;j<=t.players.length;j++){
     const p=t.players[(t.dealer+j)%t.players.length];
@@ -320,13 +355,15 @@ export function view(t,seat){
     const reveal=i===seat||t.show&&live(p);
     const cards=reveal?p.cards:p.cards.map(()=>null);
     const hand=reveal&&p.cards.length?best([...cards,...t.board]):null;
-    return {name:p.name,bot:p.bot,returning:p.returning,stack:p.stack,fold:p.fold,last:p.last,won:p.won||0,
+    return {name:p.name,bot:p.bot,ready:!!p.ready,away:!!p.away,returning:p.returning,stack:p.stack,fold:p.fold,last:p.last,won:p.won||0,
       privateBluff:i===seat?p.life.bluffHand:undefined,
       title:p.title,featured:p.featured,pledged:p.loans.map(l=>l.id),badges:p.badges||[],in:p.in,committed:p.total,cards,hand:hand?handName(hand.score):'',best:hand?.cards};
   });
   const me=t.players[seat];
-  return {seat,players,links:me?relationships(me):{},revenge:t.revenge,paper:t.papers?.[0]?.hand,used:me?.loans.map(l=>l.id)||[],gifted:me?.gifted===t.hand,
+  return {seat,players,choice:me?.choice||0,links:me?relationships(me):{},revenge:t.revenge,paper:t.papers?.[0]?.hand,used:me?.loans.map(l=>l.id)||[],gifted:me?.gifted===t.hand,
+    loans:me?.loans.map(({id,principal,paid})=>({id,principal,paid}))||[],
+    repayment:me?.repay||null,skipped:!!me&&me.skipped===t.hand,
     debt:me?sum(me.loans,l=>l.paid?0:l.principal):0,canPawn:!!t.players[seat]?.offer,pending:t.players.filter(p=>p.offer).length,
-    show:!!t.show,turn:t.turn,hand:t.hand,dealer:t.dealer,board:t.board,log:t.log,stage:t.stage,
-    pot:t.paid||pot(t),big:t.big,bet:t.bet,awards:t.awards,actions:t.turn===seat?options(t):null};
+    show:!!t.show,turn:t.turn,hand:t.hand,dealer:t.dealer,smallBlind:t.smallBlind,bigBlind:t.bigBlind,board:t.board,log:t.log,stage:t.stage,
+    pot:t.paid||pot(t),big:t.big,bet:t.bet,awards:t.awards,actions:t.turn===seat&&!me?.away?options(t):null};
 }

@@ -68,18 +68,6 @@
  body:has(#bulletin:not([hidden])) #bulletin{max-width:calc(100vw - 100px)}
  body:has(#bulletin:not([hidden])) #bulletin.bankrupt .billing strong{padding:2px}
 }
-.estate{display:flex;align-items:center;justify-content:center;pointer-events:none;filter:drop-shadow(1px 3px 2px #0009)}
-.estate svg{width:1.65em;height:1.6em;rotate:-17deg;margin-right:-.25em}
-.estate.macro{font-size:29px;padding:4px 0 15px;gap:.4em}
-.estate:not(.macro){position:absolute;bottom:99%;right:0;justify-content:end;max-width:31%}
-.estate:not(.macro) svg{max-width:70%;flex-shrink:0}
-.estate:not(.macro){width:30%}
-.seat.me .estate:not(.macro){right:80%;bottom:105%;justify-content:start}
-.estate:not(.macro) svg:nth-child(n+3){display:none}
-.estate.broke svg{filter:grayscale(.75)}
-.estate.broke i{color:#f8bc47}
-.estate i{font-size:.85em;font-style:normal;position:absolute;right:0;animation:moth 3s infinite}
-@keyframes moth{60%{transform:translate(1em,-1.4em) rotate(30deg);opacity:1}95%{opacity:0}}
 .enemy{position:absolute;top:0;left:-5px;font-size:10px;color:white;background:#ae2520;z-index:1;padding:2px;rotate:-12deg;pointer-events:none}
 #panel[data-kind=social] h3,#panel[data-kind=social] p{margin:8px 0}
 :is(.medals,.rank) .tier0 i{color:#ece9d9;background:linear-gradient(#474d50,#252828);border-color:#afa98e}
@@ -177,8 +165,6 @@ body[data-light=final] .table{box-shadow:0 0 50px #ffc55377}
  .inventory img{width:32px}
  .inventory small{font-size:8px;padding:0;border-width:1px}
  #bulletin button{min-height:30px;font-size:14px}
- .estate:not(.macro){font-size:.88em}
- .estate:not(.macro) svg:nth-child(n+3){display:none}
  .wheel{grid-template-columns:repeat(3,1fr)}
  .wheel button:last-child{grid-column:1/-1;display:flex}
  #paperSlip{right:0;top:36%;font-size:11px;padding:5px 2px}
@@ -244,7 +230,6 @@ body:has(#bulletin.epicShow:not([hidden])) #honors span{display:none}
   #bulletin.epicShow button:last-of-type{right:9px}
   #bulletin.epicShow.bankrupt .billing strong{font-size:clamp(15px,4vw,22px);padding:2px}
   #bulletin.epicShow.bankrupt .billing span{font-size:10px}
-  .seat .estate:not(.macro) svg{max-width:53%}
 }
 @media(max-height:540px){
   #bulletin.epicShow{min-height:0;padding:4px 12px;top:0}
