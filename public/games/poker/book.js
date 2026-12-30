@@ -1,5 +1,5 @@
 import {card,pile} from './art.js';
-import {pledges} from './rules.js';
+import {poolName,pledges} from './rules.js';
 const $=id=>document.getElementById(id);
 const fmt=n=>n.toLocaleString('en-US');
 const signed=n=>(n>0?'+':'')+fmt(n);
@@ -103,11 +103,11 @@ export function bindBook({get,dialog,send,medals}){
     if(page==='人生'){
       const b=story(s,a.lives[index],index,a),{p,v,events,line,rival}=b;
       root.innerHTML='<select id="person" aria-label="查看玩家">'+s.players.map((q,i)=>'<option value="'+i+'" '+(index===i?'selected':'')+'>'+esc(q.name)+'</option>').join('')+'</select>'+
-        '<div class="ticket"><small>收益第 '+b.rank+' 名　/　'+v.played+' 手 · '+v.won+' 胜</small><strong>'+signed(v.net)+'</strong>牌局净收益 · 不含借款和赠送'+
+        '<div class="ticket"><small>收益第 '+b.rank+' 名　/　'+v.played+' 手 · '+v.won+' 胜</small><strong>'+signed(v.net)+'</strong>牌局净收益 · 不含借款、赠送和家里补贴'+
         graph(v.curve)+'峰值 '+fmt(v.peak)+'　/　谷底 '+fmt(v.low)+'　/　余额 '+fmt(p.stack)+'</div>'+
         '<blockquote>'+line+'</blockquote>'+action('poster','生成纪念海报')+
         '<h3>最强摊牌 · '+(v.best?.name||'暂无')+'</h3>'+(v.best?'<div class="filmCards">'+cards(v.best.cards)+'</div>':'')+
-        '<p>交锋最多：'+esc(rival)+'<br>抵押：'+(v.loans.map(loanName).join('、')||'暂无')+'<br>称号：'+[p.title,...p.badges.map(x=>x.name)].join('、')+'</p>'+
+        '<p>交锋最多：'+esc(rival)+'<br>抵押：'+(v.loans.map(loanName).join('、')||'暂无')+(v.family?'<br>父母血汗钱：'+v.family+' 次':'')+'<br>称号：'+[p.title,...p.badges.map(x=>x.name)].join('、')+'</p>'+
         '<h3>个人履历</h3><ul><li>开局　获授 10,000 枚筹码</li>'+events.map(([h,text])=>'<li>第 '+h+' 手　'+esc(text)+'</li>').join('')+'</ul>';
       $('person').onchange=e=>{index=+e.target.value;draw();};
       $('poster').onclick=()=>{
@@ -173,11 +173,13 @@ function screen(f,seat,send){
     addStep({n,pot:f.pot,i:index,label:'退回未跟注部分 '+fmt(pot-f.pot)});
   }
   pot=f.pot;
+  if(f.second)addStep({n,pot,second:true,label:'双重命运 · 乙路公共牌'});
   for(const [k,a] of f.awards.entries()){
     a.winners.forEach((i,j)=>{stacks[i]+=Math.floor(a.amount/a.winners.length)+(j<a.amount%a.winners.length?1:0);});
-    addStep({n,pot,win:a.winners,label:(k?'边池 '+k:'主池')+' · '+a.winners.map(i=>esc(f.names[i])).join('、')+' +'+fmt(a.amount),zoom:true});
+    addStep({n,pot,win:a.winners,second:a.run===1,label:poolName(a,k)+' · '+a.winners.map(i=>esc(f.names[i])).join('、')+' +'+fmt(a.amount),zoom:true});
     pot-=a.amount;
   }
+  if(f.rabbit)addStep({n:5,pot:0,rabbit:true,label:'兔子狩猎 · 假设牌面，不计输赢'});
   $('screen').innerHTML='<div id="scene"></div><input type="range" id="scrub" aria-label="回放进度" min="0" max="'+(steps.length-1)+'" value="0"><nav class="tabs">'+action('rewind','重播')+action('pause','暂停')+action('speed','1×')+action('skipStep','下一帧')+'</nav>'+
     '<p>仅展示自己的牌及已公开的牌。胜率为已亮牌的最终争池者在该街的估算池份额，平分折算，不含边池。</p>';
   if(f.cards[seat].length&&!f.shown[seat]&&!f.shared.includes(seat)){
@@ -196,7 +198,7 @@ function screen(f,seat,send){
     if(step===steps.length-1)running=false;
     $('pause').textContent=running?'暂停':'播放';$('scrub').value=step;
     const line=idx=>'<div id="cast'+idx+'" class="actor '+(!x.live[idx]?'out ':'')+(x.win?.includes(idx)||idx===x.i?'on':'')+'"><span>'+esc(f.names[idx])+'</span><div class="filmCards">'+cards(f.cards[idx])+'</div><small>'+fmt(x.stacks[idx])+'</small><b id="odds'+idx+'"></b></div>';
-    $('scene').innerHTML='<div class="filmCards '+(x.zoom?'zoom':'')+'">'+cards(f.board.slice(0,x.n).concat(Array(5-x.n).fill(null)))+'</div>'+
+    $('scene').innerHTML='<div class="filmCards '+(x.zoom?'zoom':'')+'">'+cards((x.second?f.second:x.rabbit?f.rabbit:f.board).slice(0,x.n).concat(Array(5-x.n).fill(null)))+'</div>'+
       '<div class="moviePot '+(x.win?'moviePaid':'')+'">'+pile(x.pot)+' 底池 '+fmt(x.pot)+'</div><strong>'+x.label+'</strong><div class="cast">'+f.cards.map((c,i)=>c.length?line(i):'').join('')+'</div>';
     if((x.value||x.win)&&!document.body.classList.contains('quiet')&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
       const center=$('scene').querySelector('.moviePot').getBoundingClientRect();
@@ -213,10 +215,10 @@ function screen(f,seat,send){
       }
     }
     const odds=()=>{
-      if(!$('scene')||!cache[steps[step].n])return;
+      if(!$('scene')||steps[step].second||steps[step].rabbit||!cache[steps[step].n])return;
       cache[steps[step].n].forEach((v,k)=>{$('odds'+contenders[k]).textContent=v+'%';});
     };
-    if(contenders.length>=2){
+    if(contenders.length>=2&&!x.second&&!x.rabbit){
       if(!worker){
         worker=new Worker(new URL('./equity.js',import.meta.url),{type:'module'});
         worker.onmessage=e=>{cache[e.data.step]=e.data.rates;odds();};

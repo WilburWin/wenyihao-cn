@@ -140,7 +140,7 @@ test('poker: simulated tables conserve every chip across blind changes, folds, a
     }
   }
 });
-test('poker: announced special schedule preserves blind progression and ten independent hands',()=>{
+test('poker: announced special schedule keeps base blinds fixed and ten independent hands',()=>{
   const t=build(CAPACITY);
   assert.equal(CAPACITY,10);
   assert.throws(()=>addPlayer(t,'one too many'));
@@ -149,7 +149,7 @@ test('poker: announced special schedule preserves blind progression and ten inde
     const variant=specialFor(hand)?.id;
     assert.equal(variant,({4:'flash',8:'double',12:'triple',16:'flash'})[hand]);
     assert.equal(t.board.length,variant==='flash'?3:0);
-    assert.equal(t.big,hand===8?200:hand<=8?100:150);
+    assert.equal(t.big,hand===8?200:100);
     assert.equal(pot(t),t.big*1.5);
     const count=hand===12?3:2;
     const holes=t.players.flatMap(p=>p.cards);
@@ -271,7 +271,7 @@ test('poker: loan principal is reclaimed exactly once with a full starting stack
   assert.throws(()=>pawn(t,1,'house'));
   pawn(t,1,'car');
 });
-test('poker: one item per bust, all four permanent badges, then elimination',()=>{
+test('poker: one item per bust, all four permanent badges, then family help',()=>{
   const t=build();
   for(const [i,o] of pledges.entries()){
     bustOthers(t);
@@ -283,8 +283,13 @@ test('poker: one item per bust, all four permanent badges, then elimination',()=
   }
   assert.equal(view(t,1).debt,25500);
   bustOthers(t);
-  assert.equal(t.stage,'finished');
-  assert.equal(view(t,1).canPawn,false);
+  assert.equal(t.stage,'rebuy');
+  assert.equal(view(t,1).canFamily,true);
+  pawn(t,1,'family');
+  assert.equal(view(t,1).debt,25500);
+  assert.equal(t.players[1].returning,5000);
+  assert.ok(t.players[1].badges.some(b=>b.name==='债台高筑'));
+  assert.throws(()=>pawn(t,1,'family'));
 });
 test('poker: regret requires a complete board and a strictly stronger folded hand; cards stay private',()=>{
   for(const [board,regret] of [['Qs Js Ts 5h 3s',true],['Qs Js Ts',false],['Qs Js Ts 9s 8s',false]]){

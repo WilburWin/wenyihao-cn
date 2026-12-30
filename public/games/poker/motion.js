@@ -147,6 +147,7 @@ function board(s,old,start){
   }
   for(let k=count;k<s.board.length;k++){
     const dur=ms('card',drama?535:390);
+    if(s.second)flipFace($('#center .board[data-lane=乙]').children[k],(k-count)*91+285,dur,18);
     flipFace(cards[k],drama?175:(k-count)*91,dur,!count?(1-k)*(cards[k].offsetWidth+8):16);
   }
 }
@@ -341,13 +342,13 @@ export function perform(old,s,prev,resumed){
   }
 }
 export function highlight(result,s,cycle){
-  const {player:p}=result;
-  if(!s.show||!patterns[p.hand]||!p.best)return;
-  const pattern=patterns[p.hand],rank=Object.keys(patterns).indexOf(p.hand);
-  const pairs=[...Array.from($('.board').children,(el,k)=>[el,s.board[k]]),
+  const {player:p,rank:score}=result;
+  if(!s.show||!patterns[score.hand]||!score.best)return;
+  const pattern=patterns[score.hand],rank=Object.keys(patterns).indexOf(score.hand);
+  const pairs=[...Array.from($('.focusLane').children,(el,k)=>[el,(result.run?s.second:s.board)[k]]),
     ...Array.from($('.winning-hole').children,(el,k)=>[el,p.cards[k]])];
   for(const [el,c] of pairs){
-    const index=p.best.indexOf(c);
+    const index=score.best.indexOf(c);
     if(index<0)continue;
     const start=610+pattern[index];
     if(el.parentElement.matches('.board'))animate(el,[{translate:'0 0'},{translate:'0 -56%',offset:.83},{translate:'0 -50%'}],470,start);

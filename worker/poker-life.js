@@ -12,7 +12,7 @@ function note(t,p,text){
   p.life.events.push([t.hand,text]);
   if(p.life.events.length>48)p.life.events.shift();
 }
-function award(t,p,name,why){
+export function award(t,p,name,why){
   if(p.badges.some(b=>b.name===name))return;
   p.badges.unshift({hand:t.hand,kind:'event',name,why});
   t.log.unshift({type:'honor',hand:t.hand,text:p.name+' 解锁「'+name+'」',id:++t.serial});
@@ -35,6 +35,15 @@ export function borrowed(t,p,o){
   if(p.loans.length>=2)award(t,p,'人菜瘾大','本场两次破产后借款返场。');
   if(p.loans.some(l=>l.id==='kidney')&&p.loans.some(l=>l.id==='rag'))award(t,p,'裸贷专家','衣服和肾都押出去了。');
   if(p.loans.reduce((n,l)=>n+l.principal,0)>=25500)award(t,p,'牢底坐穿','本场累计借款达到 25,500。');
+}
+export function familyHelp(t,p,amount){
+  const s=p.life;
+  s.family=(s.family||0)+1;
+  note(t,p,'第 '+s.family+' 次向家里求助，下手返场 +'+amount);
+  award(t,p,'债台高筑','本场四项抵押都已用尽，再次破产，第一次向家里求助。');
+  if(s.family>=2)award(t,p,'不肖子孙','本场第二次收下父母血汗钱。');
+  if(s.family>=5)award(t,p,'啃老族','本场五次靠父母血汗钱返回牌桌。');
+  if(s.family>=10)award(t,p,'家底掏空','本场向家里求助十次，父母的钱包比牌桌还薄。');
 }
 export function paid(t,p,debt){
   note(t,p,'还清 '+debt+' 枚本金');
@@ -96,23 +105,43 @@ export function relationships(p){
     if(x.net<=-10000)tags.push('ATM提款机');
     if(x.savior)tags.push('再生父母');
     if(x.knockouts>=2)tags.push('夺命债主');
+    if(x.bustedBy>=2)tags.push('天敌');
+    if(x.together>=2)tags.push('难兄难弟');
+    if(x.revenges)tags.push('复仇成功');
+    if(x.betrayed)tags.push('恩将仇报');
     if(x.poop>=5&&x.received>=5)tags.push('相爱相杀');
     links[i]={...x,tags};
   }
   return links;
+}
+// Only actual heads-up contests trigger a public rematch. Never inspect cards.
+export function faceoff(t){
+  if(!['betting','runout'].includes(t.stage))return;
+  const seats=t.players.flatMap((p,i)=>p.cards.length&&!p.fold?[i]:[]);
+  if(seats.length!==2)return;
+  const [i,j]=seats,x=t.players[i].life.duels[j];
+  if(!x)return;
+  const tag=x.knockouts>=2||x.bustedBy>=2?'天敌再战':x.large>=3?'一生之敌':
+    Math.abs(x.streak)>=3?'宿敌对决':x.together>=2?'难兄难弟':x.poop>=5&&x.received>=5?'相爱相杀':'';
+  if(tag)return {seats,tag,games:x.games};
 }
 // Allocate losses from each pot's actual contribution layers. Cancel the winner's
 // own stake first and attribute split shares in seat order (odd chips included).
 function rivalry(t,pools){
   const flows=new Map();
   for(const [index,pool] of pools.entries()){
-    const winners=t.awards[index].winners;
-    const {amount,stakes}=pool;
+    const {stakes}=pool;
+    const receipts=stakes.map(()=>0);
+    for(const [k,a] of t.awards.entries()){
+      if((a.pool??k)!==index)continue;
+      a.winners.forEach((i,n)=>{
+        receipts[i]+=Math.floor(a.amount/a.winners.length)+Number(n<a.amount%a.winners.length);
+      });
+    }
     const losses=[],gains=[];
     stakes.forEach((cost,i)=>{
       if(!cost)return;
-      const n=winners.indexOf(i);
-      const gain=(n<0?0:Math.floor(amount/winners.length)+(n<amount%winners.length?1:0))-cost;
+      const gain=receipts[i]-cost;
       if(gain>0)gains.push([i,gain]);else if(gain<0)losses.push([i,-gain]);
     });
     for(const a of gains)for(const b of losses){
@@ -123,13 +152,29 @@ function rivalry(t,pools){
       flows.set(k,(flows.get(k)||0)+(a[0]<b[0]?value:-value));
     }
   }
+  const broke=t.players.flatMap((p,i)=>p.cards.length&&!p.stack?[i]:[]);
+  for(const i of broke)for(const j of broke)if(i!==j){
+    const d=duel(t.players[i],j);
+    d.together=(d.together||0)+1;
+    if(d.together===2)award(t,t.players[i],'难兄难弟','和 '+t.players[j].name+' 两次在同一手破产。');
+  }
   for(const [k,v] of flows){
     if(!v)continue;
     const i=v>0?Math.floor(k/10):k%10,j=v>0?k%10:Math.floor(k/10);
     const a=t.players[i],b=t.players[j],x=duel(a,j),y=duel(b,i);
     x.games++;y.games++;x.wins++;x.net+=Math.abs(v);y.net-=Math.abs(v);
-    if(!b.stack)x.knockouts++;
+    if(!b.stack){x.knockouts++;y.bustedBy=(y.bustedBy||0)+1;}
+    if(x.givenAt===t.hand-1&&Math.abs(v)>=1000){
+      x.betrayed=true;
+      award(t,a,'恩将仇报','收下 '+b.name+' 的赠礼，下一手就从对方赢走至少 1,000 枚。');
+      award(t,b,'农夫与蛇','刚送出筹码，下一手就被 '+a.name+' 赢走至少 1,000 枚。');
+    }
     if(Math.abs(v)>=2000){x.large++;y.large++;}
+    if(!b.stack&&x.bustedBy>=2){
+      award(t,a,'复仇成功','让两次令自己破产的天敌 '+b.name+' 筹码归零。');
+      note(t,a,'反击天敌 '+b.name);
+    }
+    if(x.streak<=-3||(!b.stack&&x.bustedBy>=2))x.revenges=(x.revenges||0)+1;
     if(x.streak<=-3){
       note(t,a,'击败宿敌 '+b.name+'，结束 '+(-x.streak)+' 连败');
       award(t,a,'大仇得报','终结对同一玩家至少三次的连续败绩。');
@@ -172,24 +217,22 @@ function habits(t,p,gain){
     s.houseProfit=(s.houseProfit||0)+gain;
     if(s.houseProfit>=10000)award(t,p,'有家不能回','抵押房产证后净赢回一万筹码。');
   }
-  if(gain>0)for(const x of Object.values(s.duels))if(x.givenAt<t.hand)x.savior=true;
+  if(gain>0)for(const [i,x] of Object.entries(s.duels))if(x.givenAt<t.hand&&!x.savior){
+    x.savior=true;
+    const friend=t.players[i];
+    award(t,p,'贵人相助','收下 '+friend.name+' 的赠礼后首次盈利。');
+    award(t,friend,'伯乐','送出筹码后，'+p.name+' 重新赢下一手。');
+  }
   if(Math.abs(gain)>=3000)note(t,p,'单手净'+(gain>0?'赢 ':'输 ')+Math.abs(gain));
 }
 
 function bestSeat(scores){
   return scores.reduce((leader,s,i)=>s&&(leader<0||compare(s.score,scores[leader].score)>0)?i:leader,-1);
 }
-export function record(t,scores,pools){
-  rivalry(t,pools);
-  const {players,hand,board,paid:pot}=t;
+function laneHighlights(t,board,scores,highlights,beats){
+  const {players,paid:pot}=t;
   const turn=scores.map((s,i)=>s&&board.length===5?best([...players[i].cards,...board.slice(0,4)]):null);
   const top=bestSeat(turn),winner=bestSeat(scores);
-  const highlights=[['最大底池',pot],['最近一手',hand]];
-  const highest=players.reduce((a,b)=>a.stack>b.stack?a:b);
-  if(highest.stack>=15000&&players.every(p=>p===highest||p.stack<highest.stack)&&t.richSeat!==players.indexOf(highest)){
-    t.richSeat=players.indexOf(highest);
-    note(t,highest,'登上首富席位，持有 '+highest.stack+' 枚筹码');
-  }
   if(winner>=0){
     const score=scores[winner].score;
     highlights.push(['最强牌型',score.reduce((v,n,i)=>v+n*15**(5-i),0)]);
@@ -197,17 +240,33 @@ export function record(t,scores,pools){
       award(t,players[winner],'天选之子','河牌反超，拿下主池。');
       highlights.push(['最大逆转',pot]);
       for(const [i,s] of turn.entries())if(s&&!compare(s.score,turn[top].score)&&compare(scores[i].score,score)<0){
-        players[i].life.beats++;
+        if(beats.has(i))continue;
+        beats.add(i);players[i].life.beats++;
         award(t,players[i],'到嘴的鸭子飞了','转牌领先，河牌遭反超。');
         note(t,players[i],'被河牌逆转');
       }
     }
   }
+}
+
+export function record(t,scores,pools,second){
+  rivalry(t,pools);
+  const {players,hand,board,paid:pot}=t;
+  const highlights=[['最大底池',pot],['最近一手',hand]];
+  const highest=players.reduce((a,b)=>a.stack>b.stack?a:b);
+  if(highest.stack>=15000&&players.every(p=>p===highest||p.stack<highest.stack)&&t.richSeat!==players.indexOf(highest)){
+    t.richSeat=players.indexOf(highest);
+    note(t,highest,'登上首富席位，持有 '+highest.stack+' 枚筹码');
+  }
+  const beats=new Set();
+  laneHighlights(t,board,scores,highlights,beats);
+  if(second)laneHighlights(t,t.second,second,highlights,beats);
+  let bluff;
   for(const [i,p] of players.entries()){
     if(!p.cards.length)continue;
     const gain=p.stack-p.opening;
     habits(t,p,gain);
-    const f=scores[i],s=p.life;
+    const f=second?.[i]&&compare(second[i].score,scores[i].score)>0?second[i]:scores[i],s=p.life;
     if(p.regretAt===hand)highlights.push(['最离谱弃牌',pot]);
     if(f){
       if(!s.best||compare(f.score,s.best.score)>0)s.best={...f,name:handName(f.score),hand};
@@ -215,7 +274,7 @@ export function record(t,scores,pools){
         award(t,p,'冤种','摊牌时拿着一对 A，却没赢到筹码。');
         highlights.push(['最惨冤种',pot]);
       }
-      if(f.score[0]===7&&scores[winner].score[0]===8&&!p.won){
+      if(!p.won&&[scores,second].some(lane=>lane?.[i]?.score[0]===7&&lane.some(s=>s?.score[0]===8))){
         award(t,p,'至尊冤种','四条输给同花顺。');highlights.push(['最惨冤种',1e6+pot]);
       }
       if(p.won&&p.cards.length===2&&p.cards.some(c=>c%13===0)&&p.cards.some(c=>c%13===5)&&
@@ -228,12 +287,12 @@ export function record(t,scores,pools){
       const values=[...p.cards,...board];
       const made=best(values);
       if(made?made.score[0]===0:new Set(values.map(c=>c%13)).size===values.length){
-        s.bluffs++;s.bluffHand??=hand;
+        bluff=i;s.bluffs++;s.bluffHand??=hand;
         highlights.push(['最成功诈唬',pot,i]);
       }
     }
   }
-  const film={hand,pot,board:[...board],names:players.map(p=>p.name),moves:t.moves||[],
+  const film={hand,pot,bluff,second:t.second?[...t.second]:undefined,board:[...board],names:players.map(p=>p.name),moves:t.moves||[],
     open:players.map(p=>p.opening),cards:players.map(p=>[...p.cards]),
     shown:players.map(p=>!!(t.show&&!p.fold)),shared:[],awards:t.awards,
     folded:players.map(p=>p.fold),closing:players.map(p=>p.stack)};
@@ -277,12 +336,14 @@ export function archive(t,seat){
   const films=Object.values(t.films||{}).map(f=>{
     const titles=Object.values(t.picks).filter(x=>x.hand===f.hand&&
       (x.secret===undefined||x.secret===seat||f.shared.includes(x.secret))).map(x=>x.title);
-    const cards=f.cards.map((c,i)=>i===seat||f.shown[i]||f.shared.includes(i)?c:c.map(()=>null));
-    return {...f,titles,cards};
+    const cards=f.cards.map((c,i)=>i===seat||f.shown[i]||f.shared.includes(i)?c:
+      c.map((v,k)=>f.single?.seat===i&&f.single.index===k?v:null));
+    const {bluff,...visible}=f;
+    return {...visible,titles,cards};
   }).filter(f=>f.titles.length);
   const lives=t.players.map((p,i)=>{
     const {best,events,curve,low,peak,won,net,poop,likes,bluffs,folds,played,beats,gifts}=p.life;
-    return {best,events,curve,low,peak,won,net,poop,likes,folds,played,beats,gifts,
+    return {best,events,curve,low,peak,won,net,poop,likes,folds,played,beats,gifts,family:p.life.family||0,
       bluffs:i===seat||t.stage==='finished'?bluffs:undefined,
       links:relationships(p),loans:p.loans.map(l=>l.id)};
   });

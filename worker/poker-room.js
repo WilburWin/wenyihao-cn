@@ -1,4 +1,4 @@
-import {table,addPlayer,deal,nextSeat,act,street,botMove,view,log,titleOf,BUY_IN,pawn,repay,gift,expireOffers} from './poker-engine.js';
+import {table,addPlayer,deal,nextSeat,act,street,botMove,view,log,titleOf,BUY_IN,pawn,repay,gift,expireOffers,hunt,expose,chooseRuns} from './poker-engine.js';
 import {career,archive,social,share,relationships} from './poker-life.js';
 import {CAPACITY,gestures,reactions} from '../public/games/poker/rules.js';
 
@@ -147,6 +147,18 @@ export class PokerRoom {
       for(const peer of this.peers.keys())this.send(peer,{reaction:{from:i,target,kind}});
       return;
     }
+    if(['expose','hunt','runs'].includes(m.type)){
+      if(!r.match||m.match!==r.match||m.hand!==t.hand)throw Error('本手已结束');
+      if(m.type==='runs'){
+        const v=r.vote;
+        if(!v||t.stage!=='runout'||now>=v.end||typeof m.value!=='boolean'||
+           !v.seats.includes(i)||v.yes.includes(i))throw Error('当前不能投票');
+        if(m.value)v.yes.push(i);
+        if(!m.value||v.yes.length===v.seats.length)this.resolveRuns(m.value);
+      }else if(m.type==='hunt')hunt(t,i);
+      else expose(t,i,m.mode,m.line??0);
+      this.publish();return;
+    }
     if(m.type==='ready'||m.type==='away'||m.type==='watchNext'){
       // Bind to this seat and hand, not the room version: simultaneous taps must all count.
       if(r.practice||!r.match||m.match!==r.match||m.hand!==t.hand||m.choice!==(p.choice||0))
@@ -193,7 +205,7 @@ export class PokerRoom {
     // Several busted seats may answer the same offer concurrently. Bind to the hand
     // and the individual unconsumed offer, not to another player's room update.
     if(m.type==='pawn'){
-      if(m.hand!==t.hand||!Number.isInteger(m.version)||m.version<r.offerFrom||m.version>r.version)throw Error('本手借款已失效');
+      if((m.match!==undefined&&m.match!==r.match)||(m.id==='family'&&m.match!==r.match)||m.hand!==t.hand||!Number.isInteger(m.version)||m.version<r.offerFrom||m.version>r.version)throw Error('本手借款已失效');
       pawn(t,i,m.id);
       if(t.stage!=='rebuy')r.due=0;
       this.publish();return;
@@ -256,6 +268,22 @@ export class PokerRoom {
     deal(t,p=>p.bot||this.online(p));
     this.r.due=0;
   }
+  resolveRuns(twice){
+    chooseRuns(this.r.game,twice);
+    delete this.r.vote;this.r.due=0;
+  }
+  // A missing or offline voter must never be treated as consent.
+  runClock(t,now){
+    const r=this.r;
+    if(!t.runChoice){
+      const seats=t.players.flatMap((p,i)=>!p.fold&&!p.bot?[i]:[]);
+      r.vote??={seats,yes:[],end:now+15000};
+      const absent=seats.some(i=>t.players[i].away||!this.online(t.players[i]));
+      if(!seats.length||absent||now>=r.vote.end)this.resolveRuns(false);
+      else{r.due=r.vote.end;return r.due-now;}
+    }
+    return t.second?1450:1050;
+  }
   publish(presenceOnly=false){
     clearTimeout(this.timer);
     const r=this.r,t=r.game,now=Date.now();
@@ -271,7 +299,8 @@ export class PokerRoom {
     }
     const active=t.players[t.turn];
     let ms=0;
-    if(t.stage==='runout')ms=1050;
+    if(t.stage==='runout')ms=this.runClock(t,now);
+    else delete r.vote;
     // No deadline for a connected borrower. Give disconnected seats a minute to resume.
     if(t.stage==='rebuy'){
       let wake=Infinity;
@@ -296,7 +325,9 @@ export class PokerRoom {
     for(const [ws,p] of this.peers){
       const s=view(t,t.players.indexOf(p));
       s.players.forEach((q,k)=>{q.online=q.bot||this.online(t.players[k]);});
-      this.send(ws,{...s,lineup,match:r.match,version:r.version,owner:r.owner,practice:r.practice,
+      const vote=r.vote?{yes:r.vote.yes.length,total:r.vote.seats.length,
+        can:r.vote.seats.includes(s.seat)&&!r.vote.yes.includes(s.seat)}:undefined;
+      this.send(ws,{...s,vote,lineup,match:r.match,version:r.version,owner:r.owner,practice:r.practice,
         time:r.due?Math.max(0,r.due-now):0});
     }
   }
@@ -305,7 +336,10 @@ export class PokerRoom {
     if(!this.peers.size)return;
     if(t.stage==='result')return;
     if(t.stage==='rebuy')expireOffers(t,p=>!this.online(p)&&p.absentUntil<=Date.now());
-    else if(t.stage==='runout')street(t);
+    else if(t.stage==='runout'){
+      if(r.vote)this.resolveRuns(false);
+      else street(t);
+    }
     else if(t.stage==='betting'){
       const seat=t.turn,p=t.players[seat];
       if(p.bot)act(t,seat,...botMove(t));

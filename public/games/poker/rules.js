@@ -2,6 +2,12 @@ export const CAPACITY=10;
 export const BUY_IN=10000;
 export const gestures=['敲击桌面','把玩筹码','擦汗','扶额','拍桌','摊手','鼓掌','喝茶','假装数钱','双手祈祷'];
 export const GIFT=100;
+export const FAMILY=5000;
+export const quips=['','这张够不够？','早知道就跟了吧？','我就试试，你们真信啊？','承让，承让！'];
+export function poolName(award,index){
+  const n=award.pool??index;
+  return (award.run===undefined?'':award.run?'乙 · ':'甲 · ')+(n?'边池 '+n:'主池');
+}
 export const reactions={
   poop:['丢粪便','接招！'],hurry:['催促','快出牌！'],like:['点赞','好牌！'],
   tomato:['番茄','红红火火'],shoe:['拖鞋','接住！'],flower:['鲜花','漂亮！'],

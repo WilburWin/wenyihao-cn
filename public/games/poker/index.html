@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="./vegas.css">
   <link rel="stylesheet" href="./cinema.css">
   <link rel="stylesheet" href="./pocket.css">
+  <link rel="stylesheet" href="./afterhours.css">
   <script type="module" src="./game.js"></script>
 </head>
 <body>
@@ -38,7 +39,7 @@
   </header>
   <main>
     <div class="table">
-      <div class="leather"></div><div class="gold"></div><div class="cloth"></div>
+      <div class="leather"></div><div class="gold"></div><div class="cloth"></div><div class="footlights" aria-hidden="true"></div>
       <section id="lobby">
         <div class="heading">
           <div class="flourish"><svg><use href="#logo"/></svg></div>
@@ -65,10 +66,13 @@
   <footer id="dock" hidden>
     <div id="statusRail">
       <div id="notice" role="status"></div>
+      <button id="flash" hidden>亮牌嘲讽</button>
+      <button id="hunt" hidden>兔子狩猎</button>
       <button id="breakBtn" hidden>暂离</button>
     </div>
     <div id="controls"></div>
   </footer>
+  <div id="encounter" role="status" hidden></div>
   <div id="curtain" aria-hidden="true"></div>
   <aside id="bulletin" aria-live="polite" hidden></aside>
   <aside id="hostess" hidden></aside>

@@ -13,9 +13,9 @@ export const grades=['普通','稀有','史诗','耻辱','传说','神话'];
 const groups=[
   '小康 温饱 月光 富豪 财主 东家 破产 倾囊 巨鳄 财神',
   '单骑 金对 双喜 三杰 顺风 头彩 连胜 分金 空城 上岸 德高望重 散财童子 铁公鸡 梭哈战神',
-  '花魁 福禄 通吃 逆袭 奇兵 三连 反复横跳 赌徒心理 命硬 诈金花出身 以小博大 打工皇帝 大难不死',
-  '肾宝片 裸奔 妻离子散 败家子 悔断肠 万人嫌 慈善赌王 千年老苟 时间管理大师 人菜瘾大 粪发图强 冤种 至尊冤种 到嘴的鸭子飞了 一贫如洗 裸贷专家 牢底坐穿 步行回家',
-  '四喜 天梯 冠军 绝地翻盘 一夜暴富 天选之子 大仇得报 资本家 医学奇迹 有家不能回',
+  '花魁 福禄 通吃 逆袭 奇兵 双喜临门 伯乐 贵人相助 三连 反复横跳 赌徒心理 命硬 诈金花出身 以小博大 打工皇帝 大难不死',
+  '债台高筑 不肖子孙 啃老族 家底掏空 难兄难弟 恩将仇报 农夫与蛇 肾宝片 裸奔 妻离子散 败家子 悔断肠 万人嫌 慈善赌王 千年老苟 时间管理大师 人菜瘾大 粪发图强 冤种 至尊冤种 到嘴的鸭子飞了 一贫如洗 裸贷专家 牢底坐穿 步行回家',
+  '复仇成功 空城计 四喜 天梯 冠军 绝地翻盘 一夜暴富 天选之子 大仇得报 资本家 医学奇迹 有家不能回',
   '家破人亡 逆天改命 皇者'
 ].map(x=>x.split(' '));
 export const grade=name=>Math.max(0,groups.findIndex(g=>g.includes(name)));
@@ -45,6 +45,8 @@ function vignette(name){
   const item=pledges.find(o=>o.mark===name);
   if(item)return '<div class="stunt '+item.id+'">'+(item.id==='kidney'?portrait(0,'squint'):'')+prop(item.id)+
     ({rag:propArt('fist'),house:'<b>已抵押</b>',car:propArt('chain')+propArt('truck'),kidney:propArt('glove')}[item.id])+'</div>';
+  if(['债台高筑','不肖子孙','啃老族','家底掏空'].includes(name))
+    return '<div class="stunt homeStamp" aria-hidden="true">家书<br>已收</div>';
   if(name==='家破人亡')return '<div class="audit">'+portrait(0,'count')+'<div class="ledger">账<br>本</div><div class="abacus">'+[1,2,3,4].map(i=>'<b style="--i:'+i+'">●● ●</b>').join('')+'</div></div><div class="inventory">'+pledges.map((o,i)=>'<span style="--i:'+i+'">'+prop(o.id)+'<small>已抵押</small></span>').join('')+'</div>';
   if(name==='逆天改命')return '<div class="stunt reversal"><div class="memory">'+pledges.map(o=>prop(o.id)).join('')+'</div>'+portrait(0,'smirk')+'<i class="contract">借据</i><i class="contract half">借据</i>'+propArt('crown')+'</div>';
   if(name==='悔断肠')return '<div class="stunt regret"><i>'+card(null)+'</i><i>'+card(null)+'</i></div>';
@@ -115,7 +117,7 @@ export function theatre({state,send,sfx,open}){
         box.insertAdjacentHTML('beforeend','<div class="chains">'+propArt('chain').repeat(6)+'</div><div class="dust"></div>');
         sfx('roll');cueAt(1550,()=>sfx('slam'));
       }else if(big){
-        const sound={肾宝片:'squish',裸奔:'pull',妻离子散:'stamp',败家子:'roll',悔断肠:'tear',千年老苟:'knock',慈善赌王:'fan',大仇得报:'metal'};
+        const sound={债台高筑:'stamp',不肖子孙:'stamp',啃老族:'stamp',家底掏空:'stamp',肾宝片:'squish',裸奔:'pull',妻离子散:'stamp',败家子:'roll',悔断肠:'tear',千年老苟:'knock',慈善赌王:'fan',大仇得报:'metal'};
         if(sound[name])cueAt(460,()=>sfx(sound[name]));
       }
     }
@@ -225,7 +227,7 @@ export function theatre({state,send,sfx,open}){
       if(earned.some(b=>b.name==='时间管理大师'))talk(4,0);
       if(earned.some(b=>b.name==='上岸'))talk(0,3);
       if(earned.some(b=>b.name==='一贫如洗'))talk(2,0);
-      if(p.title==='破产'&&was.title!=='破产'&&!p.bot)talk(0,p.pledged?.length?1:0);
+      if(p.title==='破产'&&was.title!=='破产'&&!p.bot&&p.pledged?.length!==4)talk(0,p.pledged?.length?1:0);
       if(end&&p.won&&p.pledged?.length)talk(0,2);
     }
     if(s.revenge?.[2]===s.hand&&end){
